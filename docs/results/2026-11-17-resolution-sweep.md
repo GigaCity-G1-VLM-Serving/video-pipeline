@@ -56,3 +56,14 @@ server settings. Compare 16 reduced-resolution motion frames against the
 reduced whole-clip sample first. Then compare a concise frame-citation prompt
 with a fresh `v1` baseline on identical frames. Hold prompt and resolution
 fixed for the subsequent uniform-plus-motion sampling comparison.
+
+## Whole-clip uniform baseline
+
+All 60 follow-up requests scored on the same 30 evaluation questions.
+Uniform sampling across the whole clip, capped at 16 JPEG images, scored
+**0.751 AUC at the 448 px cap** (454.2 kB mean JSON body) and **0.769 at source
+resolution** (893.2 kB). The measured AUC for 16 motion-selected frames at
+the 448 px cap remained higher (0.804). This follow-up used a replacement
+L40S with the same model and serving settings. Its p95 was 5.48 s reduced
+and 4.79 s source; those timings include a different host and proxy path.
+[Per-question scores](data/2026-11-17-whole-clip-sampling.csv)

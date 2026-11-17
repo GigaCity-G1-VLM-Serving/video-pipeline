@@ -173,3 +173,25 @@ launching the full batch if the smoke input is smaller.
    coverage and QA quality.
 3. Ask D for incident-disjoint verified collision and collision-free windows
    for the subsequent live detection experiment.
+
+## Extended frame budgets
+
+The runner accepts 4, 8, 16, 24, 32, 40, 48, and 64 motion-selected frames.
+Use 24 and 32 at the 448 px cap as the next stage. Smoke-test the largest
+requested budget before each stage and raise both the image limit and
+context length on the server as needed. Verify with measured prompt tokens.
+If the ROC and cost justify it, extend to 40, 48, and 64. Keep source-resolution
+requests in a separate stage and check capacity on the largest image size.
+Rerun the 16-frame anchor under the expanded server settings to check
+comparability. When the decoder yields fewer frames, report the actual count.
+
+Compare motion with uniform sampling at matching frame budgets. The initial
+uniform baseline covers the whole clip with up to 16 JPEGs. Native video
+inference is a separate comparison; record its actual sampled frames,
+resolution, request bytes and model input tokens if used.
+
+A ROC curve shows correct Yes answers on Yes questions versus incorrect Yes
+answers on No questions as the score threshold varies. Read upward at the
+false-positive rate your application can tolerate. Higher AUC indicates
+better ranking overall, while request bytes and p95 quantify the cost of
+that improvement. TAR No questions do not estimate live false alarms.
