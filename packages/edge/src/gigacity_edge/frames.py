@@ -84,15 +84,17 @@ def data_uri(data: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
 
 
-def selected_frame(time_ms: int, image: np.ndarray, quality: int = JPEG_QUALITY):
+def selected_frame(
+    time_ms: int, image: np.ndarray, quality: int = JPEG_QUALITY, *, resize: bool = True
+) -> SelectedFrame:
     """Resize and JPEG-encode one decoded frame as a contract SelectedFrame."""
-    small = resize_for_model(image)
-    data = encode_jpeg(small, quality)
+    image = resize_for_model(image) if resize else image
+    data = encode_jpeg(image, quality)
     return SelectedFrame(
         capture_ms=time_ms,
         codec="jpeg",
-        width=small.shape[1],
-        height=small.shape[0],
+        width=image.shape[1],
+        height=image.shape[0],
         byte_count=len(data),
         data_ref=data_uri(data),
     )
