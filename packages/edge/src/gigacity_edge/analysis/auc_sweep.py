@@ -20,10 +20,11 @@ from gigacity_edge.pilot import (
     strip_answer_suffix,
 )
 from gigacity_edge.run import Prepared, build_request
-from gigacity_edge.selectors import select, uniform
+from gigacity_edge.selectors import motion_scores, select, uniform
 from gigacity_edge.standins.vllm_shim import (
     build_chat_request,
     call_vllm,
+    parse_answer,
     yes_probability,
 )
 
@@ -40,6 +41,8 @@ FIELDS = (
     "round_trip_ms",
     "status",
     "yes_probability",
+    "answer",
+    "answer_text",
 )
 
 
@@ -90,19 +93,37 @@ def payloads(video, cases, args):
     settings = [
         (coverage, budget)
         for coverage in args.coverage
-        for budget in (args.budgets if coverage == "selected" else [None])
+        for budget in (args.budgets if coverage in ("selected", "hybrid") else [None])
     ]
     for coverage, budget in settings:
         if coverage == "full-span":
             # Uniform coverage of the entire clip, bounded by the server's image budget.
             count = min(frames, args.full_cap, max(1, math.ceil(duration / 1000)))
             times = uniform(duration, count)
+        elif coverage == "hybrid":
+            count = min(frames, budget)
+            peak = max(
+                motion_scores(video),
+                key=lambda pair: pair[1],
+                default=(duration // 2, 0),
+            )[0]
+            # Half the budget covers the clip; use the remaining slots near the peak.
+            times = set(uniform(duration, count // 2))
+            for t in sorted(
+                uniform(duration, min(frames, duration)), key=lambda t: abs(t - peak)
+            ):
+                if len(times) == count:
+                    break
+                times.add(t)
+            times = sorted(times)
         else:
             times, _ = select("motion", video, min(frames, budget), duration)
         images = read_frames_at(video, times)
         for resolution in args.resolutions:
             arm = (
-                f"motion-{budget}-{resolution}" if budget else f"full-span-{resolution}"
+                f"{'hybrid' if coverage == 'hybrid' else 'motion'}-{budget}-{resolution}"
+                if budget
+                else f"full-span-{resolution}"
             )
             encoded = [
                 selected_frame(t, img, resize=resolution == "reduced")
@@ -120,19 +141,43 @@ def payloads(video, cases, args):
                     prepared,
                 )
                 payload = build_chat_request(request, args.model, logprobs=True)
-                yield (
-                    payload,
-                    {
-                        "case_id": case["case_id"],
-                        "video_id": case["video_id"],
-                        "arm": arm,
-                        "model": args.model,
-                        "frames": len(times),
-                        "dimensions": f"{encoded[0].width}x{encoded[0].height}",
-                        "jpeg_bytes": request.total_bytes,
-                        "json_bytes": len(json.dumps(payload).encode()),
-                    },
-                )
+                if args.prompt_comparison:
+                    payload["max_tokens"] = 64
+                    baseline = {
+                        **payload,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": list(payload["messages"][0]["content"]),
+                            }
+                        ],
+                    }
+                    payload["messages"][0]["content"][-1] = {
+                        "type": "text",
+                        "text": request.query
+                        + " Start with Yes or No on its own line. On the next line, cite up to two supplied frame numbers and briefly describe what is visible. If the decisive moment is missing, write Evidence insufficient on the second line.",
+                    }
+
+                row = {
+                    "case_id": case["case_id"],
+                    "video_id": case["video_id"],
+                    "arm": arm,
+                    "model": args.model,
+                    "frames": len(times),
+                    "dimensions": f"{encoded[0].width}x{encoded[0].height}",
+                    "jpeg_bytes": request.total_bytes,
+                }
+                if args.prompt_comparison:
+                    yield (
+                        baseline,
+                        {
+                            **row,
+                            "arm": f"v1-{arm}",
+                            "json_bytes": len(json.dumps(baseline).encode()),
+                        },
+                    )
+                    row["arm"] = f"citations-{arm}"
+                yield payload, {**row, "json_bytes": len(json.dumps(payload).encode())}
 
 
 def run(args):
@@ -150,14 +195,25 @@ def run(args):
         started = time.perf_counter()
         try:
             response = call_vllm(args.url, key, payload, args.timeout)
+            answer_text = response["choices"][0]["message"]["content"]
             row.update(
                 status="completed",
+                answer=parse_answer(answer_text),
+                answer_text=answer_text,
                 yes_probability=yes_probability(response),
                 prompt_tokens=(response.get("usage") or {}).get("prompt_tokens"),
             )
         except HTTPError as error:
             row.update(status=f"http_{error.code}")
-        except (URLError, TimeoutError, OSError, ValueError) as error:
+        except (
+            URLError,
+            TimeoutError,
+            OSError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as error:
             row.update(status=type(error).__name__)
         row["round_trip_ms"] = round(1000 * (time.perf_counter() - started))
         return row
@@ -240,8 +296,14 @@ def plot(args):
         1, 2, figsize=(11, 5), sharex=True, sharey=True, layout="constrained"
     )
     panels = dict(zip(("reduced", "source"), axes, strict=True))
-    colors = {"motion-4": "C0", "motion-8": "C1", "motion-16": "C2", "full-span": "C3"}
-    for arm, rows in sorted(arms.items()):
+    budgets = (4, 8, 16, 24, 32, 40, 48, 64)
+    colors = {f"motion-{n}": f"C{i}" for i, n in enumerate(budgets)}
+    colors["full-span"] = "C8"
+    order = {setting: i for i, setting in enumerate(colors)}
+    for arm in sorted(
+        arms, key=lambda name: order.get(name.rsplit("-", 1)[0], len(order))
+    ):
+        rows = arms[arm]
         coverage = sum(
             r["status"] == "completed" and r["yes_probability"] != ""
             for r in rows.values()
@@ -251,9 +313,9 @@ def plot(args):
         x, y, auc = roc(scored)
         setting, resolution = arm.rsplit("-", 1)
         label = (
-            setting.replace("motion-", "Motion · ") + " frames"
+            setting.removeprefix("motion-") + " motion-selected frames"
             if setting.startswith("motion-")
-            else "Whole-clip sample"
+            else ("Uniform across whole clip" if setting == "full-span" else setting)
         )
         panels[resolution].plot(
             x, y, color=colors.get(setting), label=f"{label} · AUC {auc:.3f}"
@@ -268,7 +330,7 @@ def plot(args):
     for resolution, ax in panels.items():
         ax.plot([0, 1], [0, 1], linestyle=":", color="gray")
         ax.set(
-            xlabel="False positive rate on No QA labels",
+            xlabel="Incorrect Yes answers on No questions",
             xlim=(0, 1),
             ylim=(0, 1.01),
             title="Reduced resolution (448 px cap)"
@@ -277,8 +339,10 @@ def plot(args):
         )
         if ax.get_legend_handles_labels()[0]:
             ax.legend(loc="lower right")
-    axes[0].set_ylabel("True positive rate on Yes QA labels")
-    fig.suptitle(f"TAR whole-video QA · {len(common)} common scored questions")
+    axes[0].set_ylabel("Correct Yes answers on Yes questions")
+    fig.suptitle(
+        f"Frame budget vs. image resolution · ROC on {len(common)} matched TAR questions"
+    )
     fig.savefig(args.out, dpi=180)
 
 
@@ -307,11 +371,15 @@ def main():
     p.add_argument(
         "--coverage",
         nargs="+",
-        choices=("selected", "full-span"),
+        choices=("selected", "full-span", "hybrid"),
         default=("selected",),
     )
     p.add_argument(
-        "--budgets", nargs="+", type=int, choices=(4, 8, 16), default=(4, 8, 16)
+        "--budgets",
+        nargs="+",
+        type=int,
+        choices=(4, 8, 16, 24, 32, 40, 48, 64),
+        default=(4, 8, 16),
     )
     p.add_argument(
         "--resolutions",
@@ -320,6 +388,7 @@ def main():
         default=("reduced", "source"),
     )
     p.add_argument("--limit", type=int, help="Maximum number of videos")
+    p.add_argument("--prompt-comparison", action="store_true")
     p.add_argument("--full-cap", type=int, default=16)
     p.add_argument("--concurrency", type=int, default=2)
     p.add_argument("--timeout", type=float, default=90)
