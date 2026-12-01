@@ -1,0 +1,109 @@
+# Stage B: Fast 30-clip TAD dev screen comparing baselines and all 5 hypotheses.
+# Keep model constant (Qwen3-VL-30B-A3B-Instruct-FP8) so selector gains stay isolated.
+run_name: tad-dev-screen
+dataset:
+  questions_path: data/tad/dev_questions.json
+  labels_path: data/tad/dev_labels.json
+endpoint:
+  mode: direct_vllm
+  base_url: "${POD_URL:-http://127.0.0.1:8000}"
+  api_key_env: VLLM_API_KEY
+  model: "${MODEL:-qwen3-vl-30b-a3b}"
+  prompt_variant: v1
+  concurrency: 6
+  timeout_s: 120
+preprocessing:
+  max_image_side: 448
+  jpeg_quality: 85
+  resize: true
+frame_cache_dir: data/tad/frame_cache
+output_dir: results/tad-dev-screen
+arms:
+  # Baselines
+  - name: uniform-16
+    selector: uniform
+    budget: 16
+  - name: motion-16
+    selector: motion
+    budget: 16
+  - name: clip-generic-16
+    selector: clip-generic
+    budget: 16
+
+  # Hypothesis 1: Grid-max localized motion + cut filter + event bursts (8, 16, 32)
+  - name: motion-v2-8
+    selector: motion-v2
+    budget: 8
+    selector_params:
+      grid_rows: 4
+      grid_cols: 4
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+  - name: motion-v2-16
+    selector: motion-v2
+    budget: 16
+    selector_params:
+      grid_rows: 4
+      grid_cols: 4
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+  - name: motion-v2-32
+    selector: motion-v2
+    budget: 32
+    selector_params:
+      grid_rows: 4
+      grid_cols: 4
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+
+  # Hypothesis 2: YOLO11n + ByteTrack vehicle interaction (+ ROI zoom ablation)
+  - name: yolo-interact-16
+    selector: yolo-interact
+    budget: 16
+    selector_params:
+      scan_fps: 3.0
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+  - name: yolo-interact-roi-16
+    selector: yolo-interact-roi
+    budget: 16
+    roi_zoom: true
+    selector_params:
+      scan_fps: 3.0
+      roi_count: 4
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+
+  # Hypothesis 3: Multi-signal fusion (CLIP-generic + motion-v2 / yolo-interact)
+  - name: fusion-clip-motion-16
+    selector: fusion-clip-motion
+    budget: 16
+    selector_params:
+      alpha: 0.5
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+  - name: fusion-clip-yolo-16
+    selector: fusion-clip-yolo
+    budget: 16
+    selector_params:
+      alpha: 0.5
+      scan_fps: 3.0
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
+
+  # Hypothesis 5: CodecSight-inspired compressed-domain P-frame packet-size spikes
+  - name: codec-pkt-16
+    selector: codec-pkt
+    budget: 16
+    selector_params:
+      window_frames: 25
+      context_ratio: 0.25
+      burst_size: 3
+      burst_step_ms: 400
