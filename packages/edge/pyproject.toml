@@ -8,12 +8,20 @@ dependencies = [
     "gigacity-contracts",
     "numpy>=2.5.4",
     "opencv-python-headless>=5.0.0.93",
+    "pyyaml>=6.0.2",
 ]
 
 [project.optional-dependencies]
 clip = [
     "onnxruntime>=1.31.0,<1.31.1",
-    "tokenizers>=0.23.3,<0.24",
+    "tokenizers>=0.23.3,<24",
+]
+yolo = [
+    "lap>=0.5.12",
+    "ultralytics>=8.3",
+]
+plot = [
+    "matplotlib>=3.9",
 ]
 
 [build-system]
