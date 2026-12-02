@@ -416,6 +416,7 @@ def run_experiment(
     shard_index: int = 0,
     shard_count: int = 1,
     overwrite: bool = False,
+    resume: bool = False,
 ) -> Path | None:
     """Execute (or pre-cache frames for) all arms in `config`."""
     if not (0 <= shard_index < shard_count):
@@ -518,13 +519,35 @@ def run_experiment(
         for case in cases
     ]
 
-    mode = "w" if overwrite else "x"
+    completed_keys: set[tuple[str, str]] = set()
+    appending = False
+    if resume and out_csv.is_file():
+        with out_csv.open(newline="", encoding="utf-8") as existing:
+            for prev in csv.DictReader(existing):
+                if prev.get("status") == "completed":
+                    completed_keys.add((prev["arm"], prev["case_id"]))
+        before = len(tasks)
+        tasks = [
+            t for t in tasks if (t[2].name, t[1]["case_id"]) not in completed_keys
+        ]
+        appending = True
+        print(
+            f"Resuming {out_csv}: {len(completed_keys)} completed, "
+            f"{len(tasks)}/{before} remaining.",
+            flush=True,
+        )
+        if not tasks:
+            return out_csv
+
+    mode = "a" if appending else ("w" if overwrite else "x")
     with (
         out_csv.open(mode, newline="", encoding="utf-8") as handle,
         ThreadPoolExecutor(max_workers=config.endpoint.concurrency) as pool,
     ):
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
-        writer.writeheader()
+        if not appending:
+            writer.writeheader()
+            handle.flush()
         for idx, row in enumerate(pool.map(execute_case, tasks), start=1):
             writer.writerow(row)
             handle.flush()
@@ -545,6 +568,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip already-completed (arm, case_id) rows in existing output CSV",
+    )
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -554,6 +582,7 @@ def main(argv: list[str] | None = None) -> int:
         shard_index=args.shard_index,
         shard_count=args.shard_count,
         overwrite=args.overwrite,
+        resume=args.resume,
     )
     return 0
 

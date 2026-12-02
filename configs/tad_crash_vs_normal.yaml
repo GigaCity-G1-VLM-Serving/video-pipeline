@@ -33,5 +33,5 @@ arms:
     adaptive:
       initial_budget: 8
       escalated_budget: 32
-      low_threshold: 0.15
-      high_threshold: 0.85
+      low_threshold: 0.40
+      high_threshold: 0.95

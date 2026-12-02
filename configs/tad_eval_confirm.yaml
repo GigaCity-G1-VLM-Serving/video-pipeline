@@ -25,9 +25,6 @@ arms:
   - name: motion-16
     selector: motion
     budget: 16
-  - name: motion-v2-16
-    selector: motion-v2
-    budget: 16
   - name: motion-v2-32
     selector: motion-v2
     budget: 32
@@ -36,5 +33,5 @@ arms:
     adaptive:
       initial_budget: 8
       escalated_budget: 32
-      low_threshold: 0.15
-      high_threshold: 0.85
+      low_threshold: 0.40
+      high_threshold: 0.95
