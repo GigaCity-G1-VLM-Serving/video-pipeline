@@ -1,8 +1,10 @@
 # Plan and milestones
 
-The canonical plan. Dates follow the proposal timeline (demo December 11, handoff
-December 12). Update status in the same change as the work. Decisions referenced
-here are in [decisions](decisions.md).
+The canonical plan. Updated December 1, 2026: per the December 1 team meeting, there is
+no final presentation; Track 1 will submit one combined 5–6 page final report around
+December 18–19 (after finals). Merging all work into `main` and packaging configurable
+RunPod templates take priority over new experiments for the rest of the semester.
+Decisions referenced here are in [decisions](decisions.md).
 
 Ownership: A (selection) and B (edge and transport) are the edge pair; C (serving
 and budgets) and D (workload and evaluation) are the central pair.
@@ -46,12 +48,11 @@ selection at 4, 8, and 16 frames on a pilot set.
 | Budget loop with a simulated schedule, then C's load-aware budgets | A/B with C | not started |
 | Load-aware budget controller | C | not started |
 
-## Robustness and final (November 24 – December 12)
+## Robustness, packaging, and final report (December 1 – December 19)
 
-- Repeat runs, failure analysis, and D's event-centered diagnostic (missed frames
-  versus model errors).
-- Four-way comparison (uniform or motion × fixed or adaptive budgets) on the held-out
-  set; report, demo, and reproduction check.
+- **Done (Dec 1):** Fresh TAD-benchmark validation across 404 clips (218 held-out accident clips / 436 paired Qs + 404 crash-vs-normal CCTV clips for real quiet-road FPR), 5 selector hypotheses, HTML visual frame inspector, portable YAML runner (`experiment.py`), simplified 3-metric / 2-chart reporter (`report.py`), and `docs/EXPERIMENT_RUNBOOK.md`. See [December 1 final report](results/2026-12-01-ab-meeting-report.md).
+- **Next (priority):** Merge `feat/ab-whole-video-pipeline` (PRs #1–#3) and `feat/ab-auc-sweep` into `main`, add configurable RunPod serving templates + followable `README`, expose `yes_probability` in C's `vllm_backend`, and demo one verified end-to-end run.
+- **Final deliverable (Dec 18–19):** Combined 5–6 page Track 1 final report documenting semester work, results, and future plan (deferred live 10 s replay and adaptive budget controller).
 
 ## Blocked or waiting
 
