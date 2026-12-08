@@ -36,7 +36,7 @@ Track 1 has no final presentation. The team will submit one combined 5–6 page 
 
 ## 2. Dataset and Selectors
 
-All code passes Ruff checks and all **148 workspace unit tests**.
+All code passes Ruff checks and all **149 workspace unit tests**.
 
 ### Clean TAD-benchmark splits (`data/tad/`)
 
@@ -80,7 +80,7 @@ Before we started a GPU pod, we measured TAR event-interval hit rate and CPU sca
 
 ## 4. Stage B Results: 11-Arm Dev Screen (30 Clips, 60 Questions)
 
-We ran all 11 arms on one RunPod L40S (`Qwen3-VL-30B-A3B-Instruct-FP8`, 448 px cap, concurrency 6). All **660 of 660** requests finished with 100% score coverage. Refer to the Stage B plot below and [the dev CSV](data/2026-12-01-tad-dev-screen.csv).
+We ran all 11 arms on one RunPod L40S (48 GB VRAM, `Qwen3-VL-30B-A3B-Instruct-FP8`, 448 px cap, concurrency 6). All **660 of 660** requests finished with 100% score coverage. Refer to the Stage B plot below and [the dev CSV](data/2026-12-01-tad-dev-screen.csv).
 
 ![Stage B 11-Arm Dev Screen](plots/2026-12-01/02-stage-b-dev-screen-quality-vs-cost.png)
 
@@ -103,6 +103,7 @@ We ran all 11 arms on one RunPod L40S (`Qwen3-VL-30B-A3B-Instruct-FP8`, 448 px c
 - **More frames still give the highest score:** `motion-v2-32` hit **0.923 ROC AUC** and **73.3% Yes recall**, at double the request size (1133.9 kB).
 - **ROI zoom helps on HD CCTV:** `yolo-interact-roi-16` beat plain `yolo-interact-16` on ROC AUC (**0.917 vs. 0.899**) and cut request size by **15%** (479.7 vs. 568.1 kB).
 - **Offline EcoFrame looked strong on dev:** Thresholds `[0.40, 0.95]` escalated 30% of dev questions from 8 to 32 frames. This matched 32-frame AUC (**0.923**) at approximately half the frames.
+- **Static CLIP fusion did not beat motion:** CLIP encodes static images and text, not motion or crash actions. Neither CLIP fusion arm beat `motion-v2-32`.
 - **30 clips are too few for a final pick:** All 95% confidence intervals overlap on 30 clips. We ran Stage C on 218 untouched clips to test these gains.
 
 ---
