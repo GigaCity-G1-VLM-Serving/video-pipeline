@@ -527,9 +527,7 @@ def run_experiment(
                 if prev.get("status") == "completed":
                     completed_keys.add((prev["arm"], prev["case_id"]))
         before = len(tasks)
-        tasks = [
-            t for t in tasks if (t[2].name, t[1]["case_id"]) not in completed_keys
-        ]
+        tasks = [t for t in tasks if (t[2].name, t[1]["case_id"]) not in completed_keys]
         appending = True
         print(
             f"Resuming {out_csv}: {len(completed_keys)} completed, "

@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "stop":
-        res = _request(f"/{args.pod_id}/stop", method="POST")
+        res = _request(f"/{args.pod_id}/action", method="POST", body={"action": "stop"})
         print("STOP:", args.pod_id, res.get("status", "ok"))
         return 0
     if args.command == "terminate":

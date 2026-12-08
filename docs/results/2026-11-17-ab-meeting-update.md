@@ -7,9 +7,10 @@ November 17, 2026
 - **Working baseline: 16 motion-selected frames at a 448 px cap.** It scored **0.804 ROC AUC** versus **0.716** for 8 source-resolution frames at similar request size (**464 vs. 443 kB**).
 - **More frames may help ranking.** In a separate run, going from 16 to 32 reduced-resolution frames raised AUC from **0.773 to 0.836**, roughly doubled request size, and moved from **19 to 18 correct out of 30**.
 - **Keep the current prompt and motion selector.** The frame-citation prompt and the uniform-plus-motion selector both scored lower than their matched baselines.
-  - Investigate manually
-  - Be smarter about the "interesting" frame selection
-  - Run with MOREEEE data.
+  - **Meeting discussion takeaways:**
+    - Manually inspect selected frames to check whether selectors capture the actual crash.
+    - Upgrade "interesting" frame selection beyond raw frame-to-frame pixel diffing.
+    - Validate findings on a much larger, fresh dataset beyond the 30-question pilot.
 - **Next: validate 16 vs. 32 on fresh clips**, then rerun the chosen settings on C’s endpoint and evaluate verified 10-second windows with D.
 
 ## What we built

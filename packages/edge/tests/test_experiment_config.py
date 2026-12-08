@@ -291,3 +291,133 @@ frame_cache_dir: {tmp_path / "cache"}
     assert r_halt["frames"] == "2"
     assert r_halt["prompt_tokens"] == "200"
     assert r_halt["answer"] == "no"
+
+
+def test_run_experiment_resume_skips_completed_cases(tmp_path):
+    video_a = tmp_path / "r1.mp4"
+    video_b = tmp_path / "r2.mp4"
+    _make_video(video_a, frames=12)
+    _make_video(video_b, frames=12)
+    questions_path = tmp_path / "questions.json"
+    questions_path.write_text(
+        json.dumps(
+            [
+                {
+                    "case_id": "c1",
+                    "video_id": "r1.mp4",
+                    "video": str(video_a),
+                    "question": "Crash in r1?",
+                },
+                {
+                    "case_id": "c2",
+                    "video_id": "r2.mp4",
+                    "video": str(video_b),
+                    "question": "Crash in r2?",
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    calls: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length))
+            q_text = body["messages"][0]["content"][-1]["text"]
+            calls.append(q_text)
+            payload = {
+                "choices": [
+                    {
+                        "message": {"content": "Yes"},
+                        "logprobs": {
+                            "content": [
+                                {
+                                    "token": "Yes",
+                                    "logprob": math.log(0.9),
+                                    "top_logprobs": [
+                                        {"token": "Yes", "logprob": math.log(0.9)},
+                                        {"token": "No", "logprob": math.log(0.1)},
+                                    ],
+                                }
+                            ]
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 100},
+            }
+            encoded = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def log_message(self, format: str, *args) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        cfg_path = tmp_path / "resume.yaml"
+        cfg_path.write_text(
+            f"""
+run_name: resume_run
+dataset:
+  questions_path: {questions_path}
+endpoint:
+  mode: direct_vllm
+  base_url: http://127.0.0.1:{server.server_port}
+  model: fake-qwen
+  concurrency: 1
+arms:
+  - name: u2
+    selector: uniform
+    budget: 2
+output_dir: {tmp_path / "out"}
+""",
+            encoding="utf-8",
+        )
+        cfg = load_config(cfg_path)
+        out_csv = tmp_path / "out" / "resume_run.csv"
+        out_csv.parent.mkdir(parents=True, exist_ok=True)
+        # Seed c1 as already completed before calling resume=True.
+        with out_csv.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "case_id": "c1",
+                    "video_id": "r1.mp4",
+                    "arm": "u2",
+                    "selector": "uniform",
+                    "model": "fake-qwen",
+                    "frames": 2,
+                    "dimensions": "64x64",
+                    "jpeg_bytes": 100,
+                    "json_bytes": 200,
+                    "prompt_tokens": 100,
+                    "round_trip_ms": 10,
+                    "select_ms": 0,
+                    "status": "completed",
+                    "yes_probability": 0.9,
+                    "answer": "yes",
+                    "answer_text": "Yes",
+                    "stage2_escalated": "0",
+                }
+            )
+
+        res = run_experiment(cfg, resume=True)
+        assert res == out_csv
+        # Running resume again when all tasks are complete makes zero new calls.
+        assert run_experiment(cfg, resume=True) == out_csv
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert len(calls) == 1
+    assert "r2" in calls[0]
+    with out_csv.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [r["case_id"] for r in rows] == ["c1", "c2"]
