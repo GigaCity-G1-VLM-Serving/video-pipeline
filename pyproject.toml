@@ -34,4 +34,12 @@ format = [
   { cmd = "ruff check --select I --fix ." },
   { cmd = "ruff format ." },
 ]
+format-check = [
+  { cmd = "ruff check --select I ." },
+  { cmd = "ruff format --check ." },
+]
+lint = "ruff check --fix ."
+lint-check = "ruff check ."
 test = "pytest"
+# Runs the same checks as CI, in the same order.
+check = ["format-check", "lint-check", "test"]

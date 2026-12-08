@@ -10,14 +10,14 @@
 
 ```bash
 uv sync --locked
-uv run poe test
+uv run poe check
 ```
 
 <!-- Add any command a reviewer should run, with the expected result. -->
 
 ## Checks
 
-- [ ] `uv run poe format` and `uv run poe test` pass locally
+- [ ] `uv run poe check` passes locally (the same checks as CI; `uv run poe format` fixes formatting)
 - [ ] Shared contracts unchanged, or reviewed by A/B and C/D (see `.agents/skills/contract-review/SKILL.md`)
 - [ ] No datasets, model weights, credentials, or raw outputs added
 - [ ] Mock or synthetic results are labelled as such
