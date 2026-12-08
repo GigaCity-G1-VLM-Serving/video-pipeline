@@ -1,0 +1,18 @@
+# Placeholder for an NVIDIA vision-language model (December 1 meeting request).
+# Disabled until C/D confirm the exact model and that vLLM v0.11.0 serves it:
+# set model_id, hf_revision and served_name, then set enabled: true.
+name: nvidia-vlm
+description: NVIDIA VLM placeholder, not yet chosen
+enabled: false
+model_id: nvidia/TO-BE-CONFIRMED
+hf_revision: null
+served_name: nvidia-vlm
+image: vllm/vllm-openai:v0.11.0
+gpu_types:
+  - NVIDIA L40S
+max_model_len: 16384
+max_images: 16
+vllm_args:
+  - --no-enable-prefix-caching
+  - --seed
+  - "0"

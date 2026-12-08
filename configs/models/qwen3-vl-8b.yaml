@@ -1,0 +1,22 @@
+# Smaller Qwen3-VL (November 11 comparison). BF16 weights are ~17.5 GB.
+name: qwen3-vl-8b
+description: Qwen3-VL-8B Instruct, BF16
+model_id: Qwen/Qwen3-VL-8B-Instruct
+hf_revision: 0c351dd01ed87e9c1b53cbc748cba10e6187ff3b
+served_name: qwen3-vl-8b
+image: vllm/vllm-openai:v0.11.0
+gpu_types:
+  - NVIDIA L40S
+  - NVIDIA RTX A6000
+  - NVIDIA A40
+  - NVIDIA RTX 6000 Ada Generation
+max_model_len: 16384
+max_images: 16
+gpu_memory_utilization: 0.90
+vllm_args:
+  - --max-num-batched-tokens
+  - "4096"
+  - --no-enable-prefix-caching
+  - --seed
+  - "0"
+disk_gb: 60

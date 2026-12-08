@@ -1,0 +1,25 @@
+# Default serving model (decision 3a): the fixed benchmark model since November 12.
+# FP8 weights need an Ada or Hopper GPU; about 30 GB of weights leave ~6 GB of
+# KV cache on a 48 GB L40S (Parvi, December 1).
+name: qwen3-vl-30b-a3b-fp8
+description: Qwen3-VL-30B-A3B Instruct, FP8 (mixture of experts, ~3B active parameters)
+model_id: Qwen/Qwen3-VL-30B-A3B-Instruct-FP8
+hf_revision: d9748a51ae66354c4dad665aab2c71f26cf2c8cd
+served_name: qwen3-vl-30b-a3b
+image: vllm/vllm-openai:v0.11.0
+gpu_types:
+  - NVIDIA L40S
+  - NVIDIA RTX 6000 Ada Generation
+  - NVIDIA L40
+  - NVIDIA H100 PCIe
+  - NVIDIA H100 80GB HBM3
+max_model_len: 16384
+max_images: 16
+gpu_memory_utilization: 0.90
+vllm_args:
+  - --max-num-batched-tokens
+  - "4096"
+  - --no-enable-prefix-caching
+  - --seed
+  - "0"
+disk_gb: 80
