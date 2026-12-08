@@ -1,0 +1,121 @@
+case_id,video_id,arm,model,frames,dimensions,jpeg_bytes,json_bytes,prompt_tokens,round_trip_ms,status,yes_probability,answer,answer_text,label
+q0020,Accident-Bench/land_space/medium/videos/w-FeiCXyHBE.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,314616,421698,2255,1145,completed,0.651371828533213,yes,Yes,yes
+q0020,Accident-Bench/land_space/medium/videos/w-FeiCXyHBE.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,314616,421890,2293,2111,completed,0.29421812630790256,no,"No
+Frame 6: A large green truck is seen moving forward, but there is no visible collision with the parked black pickup truck. The truck appears to be passing by without making contact.
+Frame 7: The green truck continues to move away, and the black pickup truck remains stationary, showing no signs of impact",yes
+q0021,Accident-Bench/land_space/medium/videos/w-FeiCXyHBE.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,314616,421693,2254,806,completed,0.09535562779807033,no,No,no
+q0021,Accident-Bench/land_space/medium/videos/w-FeiCXyHBE.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,314616,421885,2292,1457,completed,0.04208753853901468,no,"No
+Frame 6: A large truck is seen moving rapidly and appears to be colliding with or very close to the black pickup truck, causing a significant disturbance.
+Frame 7: The aftermath shows the large truck having passed, with a person running away from the scene, indicating a collision has occurred.",no
+q0022,Accident-Bench/land_space/long/videos/000035.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,405654,543103,2036,1014,completed,0.34866460293929347,no,No,yes
+q0022,Accident-Bench/land_space/long/videos/000035.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,405654,543295,2074,1761,completed,0.14804914175246378,no,"No
+Frame 14: A silver sedan is visible in the intersection, but no collision with a black sedan is seen.
+Frame 15: The silver sedan is still present, and a black sedan is visible, but they are not in contact.",yes
+q0023,Accident-Bench/land_space/long/videos/000035.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,405654,543097,2043,466,completed,0.07586218262612998,no,No,no
+q0023,Accident-Bench/land_space/long/videos/000035.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,405654,543289,2081,1194,completed,0.053403128006750136,no,"No
+Frame 37: A white SUV and a red sedan are visible at an intersection, but they are not colliding.
+Frame 40: The vehicles are in different positions, but no collision is observed.",no
+q0024,Accident-Bench/land_space/medium/videos/Kw0HCsAp83U.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,424955,568829,2478,1085,completed,0.18243527552376898,no,No,yes
+q0024,Accident-Bench/land_space/medium/videos/Kw0HCsAp83U.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,424955,569021,2516,1993,completed,0.05340400949857095,no,"No
+Frame 7 shows a motorcycle lying on the ground with a person nearby, and frame 8 shows the aftermath with multiple motorcycles and people around the scene. However, there is no clear visual evidence of a T-bone collision between two motorcycles in the intersection.
+Evidence insufficient",yes
+q0025,Accident-Bench/land_space/medium/videos/Kw0HCsAp83U.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,424955,568818,2477,732,completed,0.09535316700275778,no,No,no
+q0025,Accident-Bench/land_space/medium/videos/Kw0HCsAp83U.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,424955,569010,2515,983,completed,0.060086424449677274,no,"No
+Frame 2: A white sedan is seen moving through the intersection, but there is no visible collision with any other vehicle.
+Frame 3: The white sedan continues to move through the intersection without any collision.",no
+q0026,Accident-Bench/land_space/medium/videos/DrTDtkeGv8Q.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,343277,459893,2244,996,completed,0.16452409226128817,no,No,yes
+q0026,Accident-Bench/land_space/medium/videos/DrTDtkeGv8Q.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,343277,460085,2282,1869,completed,0.10669280784676857,no,"No
+Frame 3 shows the SUV entering the intersection. Frame 7 shows the SUV in the middle of the intersection with a white car passing in the background, but no collision is visible. The SUV continues through the intersection without apparent contact with any other vehicle. Evidence insufficient",yes
+q0027,Accident-Bench/land_space/medium/videos/DrTDtkeGv8Q.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,343277,459923,2250,613,completed,0.11920721570089707,no,No,no
+q0027,Accident-Bench/land_space/medium/videos/DrTDtkeGv8Q.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x280,343277,460115,2288,1214,completed,0.06754736602300428,no,"No
+Frame 2 shows a dark object, possibly a person or a motorcycle, already on the ground in the middle of the road. The gray SUV is not visible in this frame. Frame 3 shows the gray SUV entering the frame from the bottom and moving towards the center, but the object on the ground is",no
+q0028,Accident-Bench/land_space/long/videos/000004.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,143909,194109,1364,795,completed,0.22271305062379412,no,No,yes
+q0028,Accident-Bench/land_space/long/videos/000004.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,143909,194301,1402,1394,completed,0.0850997566471997,no,"No
+Frame 6: An articulated white bus is visible in the tunnel, but it is not in contact with either wall.
+Frame 7: The bus is further down the tunnel and still not touching the walls.
+
+Evidence insufficient",yes
+q0029,Accident-Bench/land_space/long/videos/000004.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,143909,194083,1360,320,completed,0.07586219163963004,no,No,no
+q0029,Accident-Bench/land_space/long/videos/000004.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,143909,194275,1398,1295,completed,0.022977293233559296,no,"No
+Frame 1: A silver sedan is visible in the tunnel, but it is not colliding with the left wall. It is driving normally in the right lane.
+Frame 4: The silver sedan is again visible, driving normally in the tunnel, not near the left wall.
+Evidence insufficient",no
+q0030,Accident-Bench/land_space/long/videos/HD6QGx9d8ow_multi.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,333124,446344,2029,1051,completed,0.9399155491297213,yes,Yes,yes
+q0030,Accident-Bench/land_space/long/videos/HD6QGx9d8ow_multi.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,333124,446536,2067,1470,completed,0.962673397053682,yes,"Yes
+Frame 4 shows a grey car colliding with a school bus at the intersection of Edgar Road & Park Ave in Linden, NJ.",yes
+q0031,Accident-Bench/land_space/long/videos/HD6QGx9d8ow_multi.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,333124,446374,2032,552,completed,0.3208398493441711,no,No,no
+q0031,Accident-Bench/land_space/long/videos/HD6QGx9d8ow_multi.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,333124,446566,2070,1042,completed,0.20181761854481875,no,"No
+Frame 13 shows the white sedan approaching the intersection, and frame 14 shows the intersection after the incident, with no visible collision involving the white sedan. The collision in frame 13 involves a dark SUV and a black car, not the white sedan.",no
+q0032,Accident-Bench/land_space/medium/videos/Vn8iNKHoUVE_repeat.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x308,360637,483059,2477,1126,completed,0.3486573993657442,no,No,yes
+q0032,Accident-Bench/land_space/medium/videos/Vn8iNKHoUVE_repeat.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x308,360637,483251,2515,2219,completed,0.22270376527348232,no,"No
+Frame 12: The white sedan police car is seen stopped at the intersection, with its lights flashing, and appears to be waiting for the light to change. There is no indication that it runs a red light. The traffic light is red, and the car remains stationary.",yes
+q0033,Accident-Bench/land_space/medium/videos/Vn8iNKHoUVE_repeat.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x308,360637,483059,2476,469,completed,0.006692835914217018,no,No,no
+q0033,Accident-Bench/land_space/medium/videos/Vn8iNKHoUVE_repeat.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x308,360637,483251,2514,1236,completed,0.020332309794428627,no,"No
+Frame 1: The golden hatchback is visible in the right lane, moving towards the intersection, not from the bottom of the frame.
+Frame 16: The golden hatchback is still in the right lane, continuing its movement towards the intersection, not entering from the bottom.
+
+Evidence insufficient",no
+q0034,Accident-Bench/land_space/medium/videos/bEOwjCI1VpE.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,450185,602445,2030,1052,completed,0.4688007767840205,no,No,yes
+q0034,Accident-Bench/land_space/medium/videos/bEOwjCI1VpE.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,450185,602637,2068,1413,completed,0.26894551890098956,no,"No
+Frame 12 shows a school bus turning, and frame 13 shows the bus continuing to move. There is no visible multi-vehicle pile-up in the provided frames.",yes
+q0035,Accident-Bench/land_space/medium/videos/bEOwjCI1VpE.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,450185,602501,2037,704,completed,0.6224731978480604,yes,Yes,no
+q0035,Accident-Bench/land_space/medium/videos/bEOwjCI1VpE.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,450185,602693,2075,1236,completed,0.5621805500094975,yes,"Yes
+Frame 11: The silver hatchback is in the correct lane, approaching the intersection.
+Frame 12: The silver hatchback is in the correct lane, passing the stopped vehicles at the intersection.",no
+q0036,Accident-Bench/land_space/medium/videos/ieFXAiS97A0.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,288699,387168,2498,1116,completed,0.24509598907402838,no,No,yes
+q0036,Accident-Bench/land_space/medium/videos/ieFXAiS97A0.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,288699,387360,2536,2100,completed,0.16451823761612525,no,"No
+Frame 12 (02:08) shows a black sedan and a white sedan at an intersection, but the black sedan is not seen running a red light or colliding with the white sedan. The vehicles appear to be moving through the intersection without a collision. Frame 13 (02",yes
+q0037,Accident-Bench/land_space/medium/videos/ieFXAiS97A0.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,288699,387148,2494,643,completed,0.22271274201851676,no,No,no
+q0037,Accident-Bench/land_space/medium/videos/ieFXAiS97A0.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,288699,387340,2532,1430,completed,0.06754720240878391,no,"No
+Frame 12 at 128.0 s shows a collision involving multiple vehicles, but the exact number of cars involved is not clearly visible. Frame 13 at 139.9 s shows the aftermath with debris and damaged vehicles, but the specific count of four cars in a pile",no
+q0038,Accident-Bench/land_space/medium/videos/3ItkjSXfP6k.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,430655,576419,2472,933,completed,0.7549210887625456,yes,Yes,yes
+q0038,Accident-Bench/land_space/medium/videos/3ItkjSXfP6k.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,430655,576611,2510,1496,completed,0.7549166169594757,yes,"Yes
+Frame 4: The black sedan enters the intersection from the bottom of the frame.
+Frame 5: The black sedan is in the intersection, and the traffic lights for its direction are red.",yes
+q0039,Accident-Bench/land_space/medium/videos/3ItkjSXfP6k.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,430655,576387,2465,685,completed,0.01406356165120944,no,No,no
+q0039,Accident-Bench/land_space/medium/videos/3ItkjSXfP6k.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,430655,576579,2503,1167,completed,0.004609565084079373,no,"No
+Frame 4: The white van is visible in the background, moving away from the intersection and not involved in any collision.
+Frame 16: The white van is still visible in the background, further away from the intersection, and remains uninvolved in the incident.",no
+q0040,Accident-Bench/land_space/medium/videos/QVbVSDQGe_M.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,386533,517587,2482,1173,completed,0.06755005972976504,no,No,yes
+q0040,Accident-Bench/land_space/medium/videos/QVbVSDQGe_M.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,386533,517779,2520,2069,completed,0.015906329217889606,no,"No
+Frame 3 shows a white van and an animal-pulled cart on the same road, but they are on different sides of the road and do not collide. Frame 5 shows a different scene with a truck and a van, but no animal-pulled cart.
+Evidence insufficient",yes
+q0041,Accident-Bench/land_space/medium/videos/QVbVSDQGe_M.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,386533,517579,2480,557,completed,0.006692810714795357,no,No,no
+q0041,Accident-Bench/land_space/medium/videos/QVbVSDQGe_M.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,386533,517771,2518,1055,completed,0.005911058490630071,no,"No
+Frame 1: A red SUV and a white sedan are visible, but they are not in contact.
+Frame 2: The vehicles are in different positions, but no collision is observed.
+
+Evidence insufficient",no
+q0042,Accident-Bench/land_space/long/videos/000005.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,218066,292974,1354,865,completed,0.9914226845094779,yes,Yes,yes
+q0042,Accident-Bench/land_space/long/videos/000005.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,218066,293166,1392,1617,completed,0.9982992807337533,yes,"Yes
+Frame 6: A green truck is seen approaching a pedestrian crosswalk with multiple motorcycles and riders in the vicinity.
+Frame 8: The green truck has collided with the motorcycles, resulting in a crash with riders on the ground.",yes
+q0043,Accident-Bench/land_space/long/videos/000005.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,218066,292965,1356,555,completed,0.16452322338671754,no,No,no
+q0043,Accident-Bench/land_space/long/videos/000005.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,308x224,218066,293157,1394,1354,completed,0.07585797700304893,no,"No
+Frame 1: A white sedan is seen on the road, and a white SUV is visible in the background, but they are not in contact.
+Frame 2: The white sedan is shown turning, and the white SUV is further back, still not colliding with the sedan.
+
+Evidence insufficient",no
+q0044,Accident-Bench/land_space/medium/videos/zVzXEht1aME.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,406893,544721,2476,1031,completed,0.9902916384971067,yes,Yes,yes
+q0044,Accident-Bench/land_space/medium/videos/zVzXEht1aME.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,406893,544913,2514,2190,completed,0.9796677350902916,yes,"Yes
+Frame 2 at 4.5 s: A black sedan is seen colliding with another black sedan at the intersection, resulting in a bright flash and impact.
+Frame 3 at 6.0 s: The aftermath of the collision is visible, with both black sedans stopped in the intersection, indicating",yes
+q0045,Accident-Bench/land_space/medium/videos/zVzXEht1aME.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,406893,544722,2477,462,completed,0.012431855760940995,no,No,no
+q0045,Accident-Bench/land_space/medium/videos/zVzXEht1aME.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x336,406893,544914,2515,1208,completed,0.007577224021686131,no,"No
+Frame 8: A white sedan is seen driving through the intersection, but it does not make contact with either of the black sedans involved in the collision. The black sedans are already involved in a crash and are stationary or moving slowly in the intersection. The white sedan passes through the intersection without any visible",no
+q0046,Accident-Bench/land_space/medium/videos/uEbscoDZhDM.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,466874,624686,2017,941,completed,0.26895410434042294,no,No,yes
+q0046,Accident-Bench/land_space/medium/videos/uEbscoDZhDM.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,466874,624878,2055,1940,completed,0.2689454712925377,no,"No
+Frame 1: The brown truck is visible on the right side of the road, moving forward.
+Frame 2: The brown truck continues to move forward, and there is no indication it has run a red light. The traffic light is not clearly visible, but the truck's movement appears to be in accordance",yes
+q0047,Accident-Bench/land_space/medium/videos/uEbscoDZhDM.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,466874,624683,2015,588,completed,0.3775537310873682,no,No,no
+q0047,Accident-Bench/land_space/medium/videos/uEbscoDZhDM.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x252,466874,624875,2053,1040,completed,0.2018158233015303,no,"No
+Frame 3: The brown truck is visible on the right side of the road, but the tricycle is not in the frame.
+Frame 4: The brown truck is still on the right, and the tricycle is not visible.",no
+q0048,Accident-Bench/land_space/medium/videos/6WsQv9LKQDQ.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x224,219997,295533,1807,831,completed,0.8175810542542125,yes,Yes,yes
+q0048,Accident-Bench/land_space/medium/videos/6WsQv9LKQDQ.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x224,219997,295725,1845,1474,completed,0.5000038099598296,no,"No
+Frame 3: A white truck is seen swerving and colliding with a silver sedan on the highway.
+Frame 8: The aftermath of the collision is visible, with the silver sedan and white truck involved in a crash.",yes
+q0049,Accident-Bench/land_space/medium/videos/6WsQv9LKQDQ.mp4,v1-motion-16-reduced,qwen3-vl-30b-a3b,16,448x224,219997,295548,1808,528,completed,0.8519592227729688,yes,Yes,no
+q0049,Accident-Bench/land_space/medium/videos/6WsQv9LKQDQ.mp4,citations-motion-16-reduced,qwen3-vl-30b-a3b,16,448x224,219997,295740,1846,1005,completed,0.7549177579121968,yes,"Yes
+Frame 13: The white truck is seen on the highway, approaching a curve.
+Frame 14: The white truck is shown having collided with the concrete barrier on the side of the road, with smoke or dust visible from the impact.",no

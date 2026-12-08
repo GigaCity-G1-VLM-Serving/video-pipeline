@@ -1,13 +1,9 @@
 """Event-capture scoring for selectors: a stand-in for D's evaluation, no VLM needed.
 
-For each pilot question, run each selector at each budget, then (only afterwards)
-compare the chosen capture times with TAR's annotated event interval for the video.
-Labels never reach the selectors. TAR intervals are AI-generated and may describe a
-different event than the question, so treat capture as an approximate signal.
-
-Run: python -m gigacity_edge.analysis.capture --pilot data/pilot80/pilot_questions.jsonl \
-         --videos data/videos --tar data/tar/temporal_localization.json \
-         --selectors uniform motion clip clip-generic --out results/capture80
+For each pilot/manifest clip, runs each selector at each budget, then (only
+afterwards) compares chosen capture times with TAR's annotated event interval.
+Labels never reach the selectors. TAR intervals are AI-generated and may describe
+a different event than the question, so treat capture as an approximate signal.
 """
 
 import argparse
@@ -49,29 +45,69 @@ def capture_stats(times: list[int], interval: tuple[int, int], tolerance: int) -
 
 
 class Scans:
-    """Scan each video once per selector, then pick frames for every budget."""
+    """Scan each video once per underlying signal, then pick frames for every budget."""
 
     def __init__(self) -> None:
         self.cache: dict[tuple, tuple[list, float]] = {}
 
-    def scores(self, name: str, path: Path, query: str | None):
-        if name == "motion":
-            key = (name, path)
-            compute = functools.partial(selectors.motion_scores, path)
-        else:
-            texts = [query] if (name == "clip" and query) else selectors.GENERIC_PROMPTS
-            key = ("clip", path, tuple(texts))
-            compute = functools.partial(selectors.clip_scores, path, texts)
+    def _compute(self, key: tuple, fn):
         if key not in self.cache:
             started = time.perf_counter()
-            result = compute()
+            result = fn()
             self.cache[key] = (result, time.perf_counter() - started)
         return self.cache[key]
+
+    def scores(
+        self, name: str, path: Path, query: str | None, duration_ms: int | None = None
+    ):
+        if name == "motion":
+            return self._compute(
+                ("motion", path), functools.partial(selectors.motion_scores, path)
+            )
+        if name == "motion-v2":
+            return self._compute(
+                ("motion-v2", path), functools.partial(selectors.motion_v2_scores, path)
+            )
+        if name == "codec-pkt":
+            return self._compute(
+                ("codec-pkt", path), functools.partial(selectors.codec_pkt_scores, path)
+            )
+        if name == "yolo-interact":
+            from gigacity_edge.yolo_selector import yolo_interact_scores
+
+            return self._compute(
+                ("yolo-interact", path), lambda: yolo_interact_scores(path)[0]
+            )
+        if name in ("fusion-clip-motion", "fusion-clip-yolo"):
+            clip_s, clip_t = self.scores("clip-generic", path, None, duration_ms)
+            sec_name = "motion-v2" if name == "fusion-clip-motion" else "yolo-interact"
+            sec_s, sec_t = self.scores(sec_name, path, None, duration_ms)
+            dur = duration_ms if duration_ms is not None else probe(path)[0]
+            key = (name, path)
+            if key not in self.cache:
+                t0 = time.perf_counter()
+                fused = selectors.fuse_score_curves(clip_s, sec_s, dur)
+                self.cache[key] = (fused, clip_t + sec_t + (time.perf_counter() - t0))
+            return self.cache[key]
+
+        texts = [query] if (name == "clip" and query) else selectors.GENERIC_PROMPTS
+        return self._compute(
+            ("clip", path, tuple(texts)),
+            functools.partial(selectors.clip_scores, path, texts),
+        )
 
     def select(self, name, path, budget, duration_ms, query):
         if name == "uniform":
             return selectors.uniform(duration_ms, budget)
-        scores, _ = self.scores(name, path, query)
+        scores, _ = self.scores(name, path, query, duration_ms)
+        if name in (
+            "motion-v2",
+            "codec-pkt",
+            "yolo-interact",
+            "fusion-clip-motion",
+            "fusion-clip-yolo",
+        ):
+            return selectors.pick_burst_peaks(scores, budget, duration_ms)
         return selectors.pick_peaks(scores, budget, duration_ms)
 
 
@@ -89,36 +125,98 @@ def summarize(rows: list[dict]) -> list[dict]:
                 "hit_rate": statistics.mean(r["hit"] for r in items),
                 "hit_rate_strict": statistics.mean(r["hit_strict"] for r in items),
                 "frames_inside": statistics.mean(
-                    r["inside"] / r["frames"] for r in items
+                    r["inside"] / r["frames"] for r in items if r["frames"]
                 ),
             }
         )
     return table
 
 
+def _load_entries(
+    *,
+    pilot: Path | None,
+    questions_json: Path | None,
+    videos: Path,
+    split: str | None,
+    unique_videos: bool,
+    limit: int | None,
+) -> list[dict]:
+    entries: list[dict] = []
+    if questions_json is not None:
+        raw = json.loads(questions_json.read_text(encoding="utf-8"))
+        for row in raw:
+            entries.append(
+                {
+                    "question_id": row["case_id"],
+                    "video_id": row["video_id"],
+                    "video_path": Path(row["video"]),
+                    "question": row["question"],
+                }
+            )
+    elif pilot is not None:
+        for line in pilot.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if split and row.get("split") != split:
+                continue
+            entries.append(
+                {
+                    "question_id": row["question_id"],
+                    "video_id": row["video_id"],
+                    "video_path": videos / row["video_id"],
+                    "question": row["question"],
+                }
+            )
+    else:
+        raise ValueError("Provide either --pilot or --questions")
+
+    if unique_videos:
+        seen: set[str] = set()
+        deduped = []
+        for item in entries:
+            if item["video_id"] not in seen:
+                seen.add(item["video_id"])
+                deduped.append(item)
+        entries = deduped
+    if limit is not None:
+        entries = entries[:limit]
+    return entries
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pilot", type=Path, required=True)
-    parser.add_argument("--videos", type=Path, required=True)
+    parser.add_argument("--pilot", type=Path, default=None)
+    parser.add_argument("--questions", type=Path, default=None)
+    parser.add_argument("--videos", type=Path, default=Path("data/videos"))
     parser.add_argument("--tar", type=Path, required=True)
-    parser.add_argument("--selectors", nargs="+", default=["uniform", "motion"])
-    parser.add_argument("--budgets", type=int, nargs="+", default=[4, 8, 16])
+    parser.add_argument(
+        "--selectors", nargs="+", default=["uniform", "motion", "motion-v2"]
+    )
+    parser.add_argument("--budgets", type=int, nargs="+", default=[8, 16, 32])
     parser.add_argument("--split", default=None, help="calibration or evaluation")
+    parser.add_argument(
+        "--unique-videos",
+        action="store_true",
+        help="Evaluate once per unique video_id (for query-agnostic selectors)",
+    )
+    parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     intervals = load_intervals(args.tar)
-    questions = [
-        json.loads(line)
-        for line in args.pilot.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    if args.split:
-        questions = [q for q in questions if q.get("split") == args.split]
+    questions = _load_entries(
+        pilot=args.pilot,
+        questions_json=args.questions,
+        videos=args.videos,
+        split=args.split,
+        unique_videos=args.unique_videos,
+        limit=args.limit,
+    )
     scans = Scans()
     rows, skipped = [], []
     for question in questions:
-        path = args.videos / question["video_id"]
+        path = question["video_path"]
         interval = intervals.get(question["video_id"])
         if not path.exists() or interval is None:
             skipped.append(question["question_id"])
@@ -147,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 )
 
-    scan_cost = {}
+    scan_cost: dict[str, list[float]] = {}
     for key, (_, seconds) in scans.cache.items():
         scan_cost.setdefault(key[0], []).append(seconds)
     table = summarize(rows)
@@ -170,11 +268,11 @@ def main(argv: list[str] | None = None) -> int:
     lines.append("")
     for name, seconds in sorted(scan_cost.items()):
         lines.append(
-            f"- {name} scan: {statistics.mean(seconds):.1f} s per video "
+            f"- {name} scan: {statistics.mean(seconds):.2f} s per video "
             f"({len(seconds)} scans)"
         )
     if skipped:
-        lines.append(f"- skipped {len(skipped)} questions (missing video or interval)")
+        lines.append(f"- skipped {len(skipped)} entries (missing video or interval)")
     summary = "\n".join(lines) + "\n"
     (args.out / "summary.md").write_text(summary, encoding="utf-8")
     print(summary)
