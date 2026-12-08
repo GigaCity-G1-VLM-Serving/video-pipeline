@@ -11,7 +11,7 @@ image: vllm/vllm-openai:v0.11.0
 gpu_types:
   - NVIDIA L40S
 max_model_len: 16384
-max_images: 16
+max_images: 32
 vllm_args:
   - --no-enable-prefix-caching
   - --seed

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from gigacity_edge.model_profiles import (
@@ -101,3 +102,29 @@ def test_profiles_resolve_by_name_or_path(tmp_path):
     )
     with pytest.raises(FileNotFoundError, match="available"):
         load_profile("no-such-model", PROFILE_DIR)
+
+
+def largest_frame_budget(node) -> int:
+    """The largest budget, initial_budget or escalated_budget anywhere in a config."""
+    if isinstance(node, dict):
+        own = [
+            v for k, v in node.items() if k.endswith("budget") and isinstance(v, int)
+        ]
+        return max([*own, *(largest_frame_budget(v) for v in node.values())], default=0)
+    if isinstance(node, list):
+        return max((largest_frame_budget(v) for v in node), default=0)
+    return 0
+
+
+def test_enabled_profiles_accept_every_experiment_frame_budget():
+    # vLLM rejects a request with more images than --limit-mm-per-prompt (HTTP 400).
+    budgets = {
+        path.name: largest_frame_budget(yaml.safe_load(path.read_text()))
+        for path in sorted((ROOT / "configs").glob("*.yaml"))
+    }
+    largest = max(budgets.values())
+    assert largest >= 32, budgets
+    for path in PROFILES:
+        profile = load_profile(path.stem, PROFILE_DIR)
+        if profile.enabled:
+            assert profile.max_images >= largest, (path.name, budgets)
