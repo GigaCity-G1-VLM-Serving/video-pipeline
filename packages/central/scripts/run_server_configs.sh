@@ -11,6 +11,12 @@
 #
 # Config sets: "scheduling" (Parvi), "memory" (Elaine), or a file of lines
 #   name|max_num_batched_tokens|max_num_seqs|gpu_memory_utilization|kv_cache_dtype
+#
+# The model comes from a shared profile in configs/models/ (issue #16), the same
+# files A/B use for RunPod templates: model, pinned revision, served name, context
+# length, image limit, and fixed vLLM flags. Choose another model with PROFILE:
+#   PROFILE=qwen3-vl-8b bash packages/central/scripts/run_server_configs.sh scheduling
+# Each sweep config still sets batched tokens, max seqs, GPU memory, and KV dtype.
 set -euo pipefail
 
 SET=${1:?usage: run_server_configs.sh scheduling|memory|<config file>}
@@ -23,8 +29,7 @@ LEVELS=${LEVELS:-"1 4 8 16"}
 SELECTOR=${SELECTOR:-uniform} # confirm frame setting with A/B
 BUDGET=${BUDGET:-8}
 REPEATS=${REPEATS:-3}         # sweeps per config on the same server launch
-MODEL_REPO=${MODEL_REPO:-Qwen/Qwen3-VL-30B-A3B-Instruct-FP8}
-SERVED=${SERVED:-qwen3-vl-30b-a3b}
+PROFILE=${PROFILE:-qwen3-vl-30b-a3b-fp8}
 VLLM_PORT=${VLLM_PORT:-8000}
 C_PORT=${C_PORT:-8200}
 STARTUP_TIMEOUT_S=${STARTUP_TIMEOUT_S:-1200}
@@ -39,6 +44,11 @@ case "$SET" in
     [[ -f "$SET" ]] || { echo "no such config set or file: $SET" >&2; exit 2; }
     CONFIGS=$(grep -v '^\s*\(#\|$\)' "$SET") ;;
 esac
+
+PROFILE_ENV=$(uv run --no-sync python packages/central/scripts/profile_env.py "$PROFILE") \
+  || { echo "could not load model profile: $PROFILE" >&2; exit 2; }
+eval "$PROFILE_ENV"
+echo "model profile $PROFILE_NAME: $MODEL_REPO@${HF_REVISION:-unpinned}, up to $MAX_IMAGES images"
 
 [[ -f "$PILOT" ]] || { echo "pilot questions not found: $PILOT" >&2; exit 2; }
 [[ -d "$VIDEOS" ]] || { echo "videos dir not found: $VIDEOS" >&2; exit 2; }
@@ -89,26 +99,32 @@ while IFS='|' read -r NAME MNBT MNS GMU KVD; do
   FLAGS=(
     --host 127.0.0.1 --port "$VLLM_PORT"
     --served-model-name "$SERVED"
-    --max-model-len 16384
-    --limit-mm-per-prompt '{"image":16,"video":0}'
-    --no-enable-prefix-caching
-    --seed 0
+    --max-model-len "$MAX_MODEL_LEN"
+    --limit-mm-per-prompt "{\"image\":$MAX_IMAGES,\"video\":0}"
+    "${PROFILE_VLLM_ARGS[@]}"
     --max-num-batched-tokens "$MNBT"
     --max-num-seqs "$MNS"
     --gpu-memory-utilization "$GMU"
     --kv-cache-dtype "$KVD"
   )
+  if [[ -n "$HF_REVISION" ]]; then FLAGS+=(--revision "$HF_REVISION"); fi
   printf '%q ' vllm serve "$MODEL_REPO" "${FLAGS[@]}" > "$DIR/launch.sh"; echo >> "$DIR/launch.sh"
   python - "$DIR/server.json" "$NAME" "$MODEL_REPO" "$SERVED" "$MNBT" "$MNS" "$GMU" "$KVD" \
-    "$VLLM_VERSION" "$GPU" "$(cat "$DIR/launch.sh")" <<'PY'
+    "$VLLM_VERSION" "$GPU" "$(cat "$DIR/launch.sh")" "$PROFILE_NAME" "$HF_REVISION" \
+    "$MAX_MODEL_LEN" "$MAX_IMAGES" <<'PY'
 import json, sys
-out, name, repo, served, mnbt, mns, gmu, kvd, ver, gpu, cmd = sys.argv[1:]
+(out, name, repo, served, mnbt, mns, gmu, kvd, ver, gpu, cmd, profile, revision,
+ max_len, max_images) = sys.argv[1:]
+args = cmd.split()
 json.dump({
     "config": name, "engine": "vllm", "vllm_version": ver, "gpu": gpu,
-    "model": repo, "served_model_name": served,
+    "model_profile": profile, "model": repo, "hf_revision": revision or None,
+    "served_model_name": served,
     "max_num_batched_tokens": int(mnbt), "max_num_seqs": int(mns),
     "gpu_memory_utilization": float(gmu), "kv_cache_dtype": kvd,
-    "max_model_len": 16384, "prefix_caching": False, "seed": 0,
+    "max_model_len": int(max_len), "max_images": int(max_images),
+    "prefix_caching": "--no-enable-prefix-caching" not in args,
+    "seed": int(args[args.index("--seed") + 1]) if "--seed" in args else None,
     "launch_command": cmd.strip(),
 }, open(out, "w"), indent=2)
 PY
