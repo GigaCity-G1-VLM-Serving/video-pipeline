@@ -21,7 +21,7 @@ from gigacity_contracts import (
 )
 from gigacity_edge.client import now_ms, post_request
 from gigacity_edge.frames import probe, read_frames_at, selected_frame
-from gigacity_edge.selectors import SELECTORS, select
+from gigacity_edge.selectors import get_selector, list_selectors, select_frames
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,8 @@ def prepare(
     video: Path, selector: str, budget: int, query: str | None = None
 ) -> Prepared:
     duration_ms, _, _ = probe(video)
-    times, select_ms = select(selector, video, budget, duration_ms, query)
+    result = select_frames(selector, video, budget, duration_ms, query=query)
+    times, select_ms = result.timestamps_ms, result.select_ms
     start = time.perf_counter()
     images = read_frames_at(video, times)
     decode_ms = int((time.perf_counter() - start) * 1000)
@@ -148,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pilot", type=Path, required=True)
     parser.add_argument("--videos", type=Path, required=True)
-    parser.add_argument("--selector", choices=list(SELECTORS), required=True)
+    parser.add_argument("--selector", choices=list(list_selectors()), required=True)
     parser.add_argument("--budgets", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--url", required=True)
     parser.add_argument("--run-id", required=True)
@@ -175,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         for budget in args.budgets:
             # Query-aware selection differs per question on the same video.
-            per_question = args.selector == "clip"
+            per_question = get_selector(args.selector).uses_query
             key = (row["video_id"], budget, row["question"] if per_question else None)
             if key not in cache:
                 cache[key] = prepare(video, args.selector, budget, row["question"])
