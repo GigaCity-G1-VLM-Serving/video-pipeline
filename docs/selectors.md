@@ -14,7 +14,7 @@ All selectors below share the same default frame preprocessing (`packages/edge/s
 |---|---|---|---|---:|---|
 | `uniform` | Baseline | Centers of `n` equal segments in `[0, duration_ms)`. Zero pixel decoding during selection. | Core (`opencv-python-headless`) | **< 0.05 s** | Standard temporal uniform sampling |
 | `motion` | Baseline | 4 fps scan at `160×90` grayscale; mean absolute pixel diff vs. previous frame; NMS `pick_peaks` (`min_gap = duration / 2n`). | Core | 0.21–0.30 s | Classical whole-frame pixel differencing (cf. Reducto [6]) |
-| `clip` | Baseline (query-aware) | 2 fps scan (`224×224` full-frame bicubic); max cosine similarity against `query` text via ONNX CLIP ViT-B/32; `pick_peaks`. Only query-aware selector. | Optional `[clip]` (`onnxruntime`, `tokenizers`) | ~1.0 s *(3.8 s on 63 s TAR clips)* | CLIP ViT-B/32 [1] |
+| `clip` | Baseline (query-aware) | 2 fps scan (`224×224` full-frame bicubic); max cosine similarity against `query` text via ONNX CLIP ViT-B/32; `pick_peaks`. Only query-aware selector (`run.py`, and `experiment.py` via #21). | Optional `[clip]` (`onnxruntime`, `tokenizers`) | ~1.0 s *(3.8 s on 63 s TAR clips)* | CLIP ViT-B/32 [1] |
 | `clip-generic` | Baseline | Same as `clip`, but ignores `query` and scores against 3 generic crash prompts (`"a traffic accident"`, `"a car crash on the road"`, `"vehicles colliding at an intersection"`). | Optional `[clip]` | 1.03 s | CLIP ViT-B/32 [1] |
 | `motion-v2` | Hypothesis 1 | 4 fps scan at `320×180` grayscale + `3×3` Gaussian blur; `4×4` spatial grid; drops whole-frame cuts (`>=75%` cells `>=25`); scores `mean(top-2 cells) - median(all cells)`; `pick_burst_peaks` (25% uniform context + 3-frame `±400 ms` bursts). | Core | **0.23–0.29 s** | Localized grid foreground motion + temporal bursts |
 | `yolo-interact` | Hypothesis 2 | 3 fps scan (`imgsz=640`, `conf=0.25`) with YOLO11n + ByteTrack on traffic classes (person, bicycle, car, motorcycle, bus, truck); scores pairwise IoU (`2.0`) + proximity (`1.0`) + track accel (`1.5`) + box deformation (`1.0`); `pick_burst_peaks`. | Optional `[yolo]` (`ultralytics` **AGPL-3.0**, `lap`) | 3.08–5.20 s | Ultralytics YOLO11 [3] + ByteTrack [2] |
@@ -45,7 +45,9 @@ Metrics below are strictly separated by dataset split because clip length, resol
 
 ### 3.1 TAD-Benchmark Stage A: CPU Capture & Speed (30 `dev` Clips, Zero GPU Cost)
 
-Source: [2026-12-01-ab-meeting-report.md](results/2026-12-01-ab-meeting-report.md), [Stage A chart](results/plots/2026-12-01/01-stage-a-cpu-capture-vs-speed.png).
+Source: [2026-12-01-ab-meeting-report.md](results/2026-12-01-ab-meeting-report.md).
+
+![Stage A CPU Selector Capture vs. Speed](results/plots/2026-12-01/01-stage-a-cpu-capture-vs-speed.png)
 
 - `uniform-16`: **< 0.05 s/clip** CPU; **90%** strict TAR event capture (**93%** within `±1 s`).
 - `motion-v2`: **0.29 s/clip** CPU (matching `motion` at **0.30 s/clip**); at 8 frames packs more frames inside the annotated crash window (**42%** vs. **38%**).
@@ -54,10 +56,12 @@ Source: [2026-12-01-ab-meeting-report.md](results/2026-12-01-ab-meeting-report.m
 
 ### 3.2 TAD-Benchmark Stage B: All 11 Arms Head-to-Head (30 `dev` Clips, 60 Paired Qs)
 
-Fixed serving setup: `Qwen/Qwen3-VL-30B-A3B-Instruct-FP8` (`rev d9748a51`), 1× RunPod L40S (48 GB VRAM), 448 px cap, q85 JPEG, prompt `v1`, concurrency 6. **660/660** completed. 95% CIs use 2,000 clip-level bootstrap draws (`seed 0`).
-Source: [2026-12-01-tad-dev-screen.csv](results/data/2026-12-01-tad-dev-screen.csv), [Stage B chart](results/plots/2026-12-01/02-stage-b-dev-screen-quality-vs-cost.png).
+Fixed serving setup: `Qwen/Qwen3-VL-30B-A3B-Instruct-FP8` (`rev d9748a51`), 1× RunPod L40S (48 GB VRAM), 448 px cap, q85 JPEG, prompt `v1`, concurrency 6. **660/660** completed. 95% CIs use 2,000 clip-level bootstrap draws (`seed 0`). **Request size** reports mean `json_bytes` (full JSON request including base64-encoded frames, not raw `jpeg_bytes`; e.g., Stage C `uniform-16` is 558.7 kB JSON vs. 417.4 kB raw JPEG).
+Source: [2026-12-01-tad-dev-screen.csv](results/data/2026-12-01-tad-dev-screen.csv).
 
-| Arm | Mean Frames | Accuracy | Yes Recall | No Acc | ROC AUC (95% CI) | Mean Size | p95 Latency | Mean `select_ms` |
+![Stage B 11-Arm Dev Screen Quality vs. Cost](results/plots/2026-12-01/02-stage-b-dev-screen-quality-vs-cost.png)
+
+| Arm | Mean Frames | Accuracy | Yes Recall | No Acc | ROC AUC (95% CI) | Mean Request Size (JSON, base64) | p95 Latency | Mean `select_ms` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `motion-v2-32` | 32.0 | 80.0% | **73.3%** | 86.7% | **0.923** (0.857–0.976) | 1133.9 kB | 20.30 s | 225 ms |
 | `yolo-interact-roi-16` | 15.8 | 75.0% | 60.0% | 90.0% | **0.917** (0.846–0.969) | 479.7 kB | **14.20 s** | 3164 ms |
@@ -77,9 +81,13 @@ Source: [2026-12-01-tad-dev-screen.csv](results/data/2026-12-01-tad-dev-screen.c
 ### 3.3 TAD-Benchmark Stage C Part 1: Held-Out QA Confirmation (218 Untouched Clips, 436 Qs)
 
 Same L40S serving setup (concurrency 8). **1,744/1,744** completed, 100% score coverage.
-Source: [2026-12-01-tad-eval-confirm.csv](results/data/2026-12-01-tad-eval-confirm.csv), [Quality vs. Frames](results/plots/2026-12-01/03-stage-c-eval-quality-vs-frames.png), [Quality vs. Cost](results/plots/2026-12-01/04-stage-c-eval-quality-vs-cost.png).
+Source: [2026-12-01-tad-eval-confirm.csv](results/data/2026-12-01-tad-eval-confirm.csv).
 
-| Arm | Mean Frames | Accuracy | Yes Recall | No Acc | ROC AUC (95% CI) | Mean Size | p95 Latency | Escalation |
+![Stage C Held-Out Quality vs. Frame Count](results/plots/2026-12-01/03-stage-c-eval-quality-vs-frames.png)
+
+![Stage C Held-Out Quality vs. Cost](results/plots/2026-12-01/04-stage-c-eval-quality-vs-cost.png)
+
+| Arm | Mean Frames | Accuracy | Yes Recall | No Acc | ROC AUC (95% CI) | Mean Request Size (JSON, base64) | p95 Latency | Escalation |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **`motion-v2-32`** | 32.0 | **79.8%** | **69.7%** | 89.9% | **0.879** (0.845–0.909) | 1113.9 kB | 34.22 s | 0.0% |
 | **`uniform-16`** | 16.0 | 78.4% | 66.5% | 90.4% | 0.875 (0.842–0.906) | 558.7 kB | 29.78 s | 0.0% |
@@ -91,9 +99,11 @@ Source: [2026-12-01-tad-eval-confirm.csv](results/data/2026-12-01-tad-eval-confi
 ### 3.4 TAD-Benchmark Stage C Part 2: Crash vs. Normal CCTV (404 Clips: 277 Crash, 127 Normal)
 
 Fixed binary prompt: `"Did any traffic collision occur during the shown observation window?"` (concurrency 8; 403 shared completed clips for matched ROC AUC due to 1 failed request in `uniform-16`).
-Source: [2026-12-01-tad-crash-vs-normal.csv](results/data/2026-12-01-tad-crash-vs-normal.csv), [Crash vs. Normal chart](results/plots/2026-12-01/05-stage-c-crash-vs-normal-cost.png).
+Source: [2026-12-01-tad-crash-vs-normal.csv](results/data/2026-12-01-tad-crash-vs-normal.csv).
 
-| Arm | Mean Frames | Accuracy | Crash Recall | Normal-Road FPR | ROC AUC (95% CI) | Mean Size | p95 Latency | Escalation |
+![Stage C Crash vs. Normal Quality vs. Cost](results/plots/2026-12-01/05-stage-c-crash-vs-normal-cost.png)
+
+| Arm | Mean Frames | Accuracy | Crash Recall | Normal-Road FPR | ROC AUC (95% CI) | Mean Request Size (JSON, base64) | p95 Latency | Escalation |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **`uniform-16`** | 16.0 | **91.1%** | **87.0%** | **0.0%** (0/127) | **0.993** (0.987–0.998) | 575.4 kB | **54.48 s** | 0.0% |
 | `ecoframe-8-to-32` (`[0.40, 0.95]`) | **14.6** | 87.6% | 81.9% | **0.0%** (0/127) | 0.987 (0.979–0.994) | **509.0 kB** | 99.52 s | 20.5% |
@@ -111,6 +121,10 @@ Kept separate from TAD because clips are ~4.7× longer and questions come from A
   - **Frames beat resolution at equal bytes:** `motion-16` at 448 px scored **0.804 AUC** (464 kB, 1.09 s p95) vs. `motion-8` at source resolution at **0.716 AUC** (443 kB, 2.41 s p95).
   - **More frames raise ranking:** In the extended budget run, `motion` 16 → 24 → 32 frames at 448 px moved AUC from **0.773 → 0.809 → 0.836** (464 → 707 → 951 kB).
   - **Hybrid 4+4 underperformed:** `hybrid-8-reduced` scored **0.658 AUC** (14/30) vs. matched `motion-8-reduced` at **0.673 AUC** (17/30). See [2026-11-17-ab-meeting-update.md](results/2026-11-17-ab-meeting-update.md).
+
+![Nov 17 Motion Frame Budgets by Resolution](results/plots/2026-11-17/ROC-01-Motion-Frame-Budgets-by-Resolution.png)
+
+![Nov 17 AUC vs. Frame Count](results/plots/2026-11-17/Sweep-01-AUC-vs-Frame-Count.png)
 
 ---
 
