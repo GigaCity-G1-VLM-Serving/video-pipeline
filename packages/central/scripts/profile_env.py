@@ -15,6 +15,7 @@ import argparse
 import shlex
 import sys
 
+from gigacity_central.serving_flags import without_flags
 from gigacity_edge.model_profiles import load_profile
 
 # Each sweep config sets these per run, so the profile's values are dropped.
@@ -29,19 +30,8 @@ SWEPT_FLAGS = frozenset(
 
 
 def without_swept_flags(args: list[str]) -> list[str]:
-    """Remove swept flags and their values, in "--flag value" or "--flag=value" form."""
-    kept: list[str] = []
-    skip_value = False
-    for arg in args:
-        if skip_value:
-            skip_value = False
-            continue
-        flag = arg.split("=", 1)[0]
-        if flag in SWEPT_FLAGS:
-            skip_value = "=" not in arg
-            continue
-        kept.append(arg)
-    return kept
+    """Remove swept flags and their values (shared rule in gigacity_central)."""
+    return without_flags(args, SWEPT_FLAGS)
 
 
 def profile_env(profile: str) -> str:
