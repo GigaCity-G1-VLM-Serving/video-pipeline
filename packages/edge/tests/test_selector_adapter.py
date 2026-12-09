@@ -256,3 +256,30 @@ def test_scored_selector_caches_curve_across_budgets_in_capture(tmp_path):
         assert score_calls == 1
     finally:
         unregister_selector("test-counting-scored")
+
+
+def test_fusion_reuses_cached_component_curves_in_capture(tmp_path, monkeypatch):
+    video = _make_video(tmp_path / "fuse.mp4")
+    clip_calls = 0
+    motion_calls = 0
+
+    def fake_clip_scores(path, texts, scan_fps=2.0, scorer=None):
+        nonlocal clip_calls
+        clip_calls += 1
+        return [(200, 0.2), (800, 0.9), (1400, 0.4)]
+
+    def fake_motion_v2_scores(path, **kwargs):
+        nonlocal motion_calls
+        motion_calls += 1
+        return [(200, 0.1), (800, 0.8), (1400, 0.5)]
+
+    monkeypatch.setattr(selectors, "clip_scores", fake_clip_scores)
+    monkeypatch.setattr(selectors, "motion_v2_scores", fake_motion_v2_scores)
+
+    scans = capture.Scans()
+    scans.select("clip-generic", video, 2, 2000, None)
+    scans.select("motion-v2", video, 2, 2000, None)
+    fused_times = scans.select("fusion-clip-motion", video, 2, 2000, None)
+    assert len(fused_times) == 2
+    assert clip_calls == 1
+    assert motion_calls == 1

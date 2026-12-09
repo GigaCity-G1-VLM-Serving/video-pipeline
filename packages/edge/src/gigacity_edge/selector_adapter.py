@@ -141,6 +141,49 @@ class _ClipAdapter(_ScoredAdapter):
         return SelectionResult(timestamps_ms=times, select_ms=select_ms)
 
 
+class _FusionAdapter(_ScoredAdapter):
+    """Score-fusing adapter exposing its component selectors for curve reuse."""
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        secondary: str,
+        pick_fn: Callable[[ScoreCurve, SelectionContext], list[int]],
+    ) -> None:
+        self.component_selectors: tuple[str, str] = ("clip-generic", secondary)
+        self._secondary = secondary
+        super().__init__(
+            name,
+            uses_query=False,
+            score_fn=self._score_from_scratch,
+            pick_fn=pick_fn,
+        )
+
+    def _score_from_scratch(self, ctx: SelectionContext) -> ScoreCurve:
+        from gigacity_edge import selectors as sel
+
+        return sel.fusion_scores(
+            ctx.video_path,
+            ctx.duration_ms,
+            secondary=self._secondary,
+            config=ctx.params,
+        )
+
+    def fuse_component_scores(
+        self, curves: tuple[ScoreCurve, ScoreCurve], ctx: SelectionContext
+    ) -> ScoreCurve:
+        from gigacity_edge import selectors as sel
+
+        return sel.fuse_score_curves(
+            curves[0],
+            curves[1],
+            ctx.duration_ms,
+            alpha=float(ctx.params.get("alpha", 0.5)),
+            grid_fps=float(ctx.params.get("grid_fps", 4.0)),
+        )
+
+
 class _YoloInteractRoiSelector:
     """YOLO interaction selector that reserves budget slots for zoomed ROI crops."""
 
@@ -234,7 +277,6 @@ def _ensure_builtins() -> None:
     global _BUILTINS_LOADED
     if _BUILTINS_LOADED:
         return
-    _BUILTINS_LOADED = True
 
     from gigacity_edge import selectors as sel
 
@@ -270,27 +312,6 @@ def _ensure_builtins() -> None:
 
         scores, _ = yolo_interact_scores(ctx.video_path, config=ctx.params)
         return scores
-
-    def _fusion_score(secondary: str) -> Callable[[SelectionContext], ScoreCurve]:
-        def _run(ctx: SelectionContext) -> ScoreCurve:
-            clip_curve = sel.clip_scores(
-                ctx.video_path,
-                list(sel.GENERIC_PROMPTS),
-                scan_fps=float(ctx.params.get("clip_scan_fps", 2.0)),
-            )
-            sec_selector = get_selector(secondary)
-            if not isinstance(sec_selector, ScoredFrameSelector):
-                raise TypeError(f"unsupported fusion secondary: {secondary}")
-            sec_curve = sec_selector.score(ctx)
-            return sel.fuse_score_curves(
-                clip_curve,
-                sec_curve,
-                ctx.duration_ms,
-                alpha=float(ctx.params.get("alpha", 0.5)),
-                grid_fps=float(ctx.params.get("grid_fps", 4.0)),
-            )
-
-        return _run
 
     builtins: list[FrameSelector] = [
         _UniformSelector(),
@@ -350,18 +371,17 @@ def _ensure_builtins() -> None:
             pick_fn=_burst_pick,
         ),
         _YoloInteractRoiSelector(),
-        _ScoredAdapter(
+        _FusionAdapter(
             "fusion-clip-motion",
-            uses_query=False,
-            score_fn=_fusion_score("motion-v2"),
+            secondary="motion-v2",
             pick_fn=_burst_pick,
         ),
-        _ScoredAdapter(
+        _FusionAdapter(
             "fusion-clip-yolo",
-            uses_query=False,
-            score_fn=_fusion_score("yolo-interact"),
+            secondary="yolo-interact",
             pick_fn=_burst_pick,
         ),
     ]
     for item in builtins:
         _REGISTRY[item.name] = item
+    _BUILTINS_LOADED = True

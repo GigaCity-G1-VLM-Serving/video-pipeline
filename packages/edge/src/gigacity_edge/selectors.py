@@ -34,19 +34,6 @@ GENERIC_PROMPTS = (
     "vehicles colliding at an intersection",
 )
 
-SELECTORS = (
-    "uniform",
-    "motion",
-    "clip",
-    "clip-generic",
-    "motion-v2",
-    "codec-pkt",
-    "yolo-interact",
-    "yolo-interact-roi",
-    "fusion-clip-motion",
-    "fusion-clip-yolo",
-)
-
 
 def uniform(duration_ms: int, n: int) -> list[int]:
     """n times at the centers of n equal segments of [0, duration_ms)."""
@@ -459,17 +446,15 @@ def codec_pkt(
     return times, int((time.perf_counter() - start) * 1000)
 
 
-def fusion(
+def fusion_scores(
     path: str | Path,
-    n: int,
     duration_ms: int,
     *,
     secondary: str = "motion-v2",
     config: Mapping[str, Any] | None = None,
-) -> tuple[list[int], int]:
-    """Fuse CLIP-generic semantic scores with motion-v2 or yolo-interact scores."""
+) -> list[tuple[int, float]]:
+    """Compute fused CLIP-generic + secondary score curve on a shared grid."""
     cfg = config or {}
-    start = time.perf_counter()
     clip_curve = clip_scores(
         path,
         list(GENERIC_PROMPTS),
@@ -481,17 +466,31 @@ def fusion(
     sec_ctx = SelectionContext(
         video_path=Path(path),
         duration_ms=duration_ms,
-        budget=n,
+        budget=1,
         params=cfg,
     )
     sec_curve = sec_selector.score(sec_ctx)
-    fused = fuse_score_curves(
+    return fuse_score_curves(
         clip_curve,
         sec_curve,
         duration_ms,
         alpha=float(cfg.get("alpha", 0.5)),
         grid_fps=float(cfg.get("grid_fps", 4.0)),
     )
+
+
+def fusion(
+    path: str | Path,
+    n: int,
+    duration_ms: int,
+    *,
+    secondary: str = "motion-v2",
+    config: Mapping[str, Any] | None = None,
+) -> tuple[list[int], int]:
+    """Fuse CLIP-generic semantic scores with a scored secondary selector."""
+    cfg = config or {}
+    start = time.perf_counter()
+    fused = fusion_scores(path, duration_ms, secondary=secondary, config=cfg)
     times = pick_burst_peaks(fused, n, duration_ms, **_burst_kwargs(cfg))
     return times, int((time.perf_counter() - start) * 1000)
 
@@ -513,6 +512,9 @@ def select(
     return result.timestamps_ms, result.select_ms
 
 
+SELECTORS = list_selectors()
+
+
 __all__ = [
     "GENERIC_PROMPTS",
     "MOTION_V2_SCAN_SIZE",
@@ -529,6 +531,7 @@ __all__ = [
     "codec_pkt_scores",
     "fuse_score_curves",
     "fusion",
+    "fusion_scores",
     "get_selector",
     "list_selectors",
     "motion",

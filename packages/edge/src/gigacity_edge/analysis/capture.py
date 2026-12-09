@@ -74,6 +74,14 @@ class Scans:
             query=query,
         )
         key = selector.score_cache_key(ctx)
+        if key not in self.cache and hasattr(selector, "component_selectors"):
+            comp_a, comp_b = selector.component_selectors
+            curve_a, time_a = self.scores(comp_a, path, None, dur)
+            curve_b, time_b = self.scores(comp_b, path, None, dur)
+            started = time.perf_counter()
+            fused = selector.fuse_component_scores((curve_a, curve_b), ctx)
+            self.cache[key] = (fused, time_a + time_b + (time.perf_counter() - started))
+            return self.cache[key]
         return self._compute(key, lambda: selector.score(ctx))
 
     def select(self, name, path, budget, duration_ms, query):
