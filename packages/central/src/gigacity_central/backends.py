@@ -1,8 +1,10 @@
 """Adapters between central inference and model-serving APIs."""
 
+import hashlib
 import json
 import math
 import string
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -167,3 +169,29 @@ def vllm_model_root(
             if isinstance(root, str) and root.strip():
                 return root
     return None
+
+
+def synthetic_backend(
+    *, seed: int = 0, latency_ms_per_frame: float = 0.0, sleep=time.sleep
+) -> Backend:
+    """A deterministic stand-in model for zero-GPU runs. Results are synthetic.
+
+    The Yes probability is a hash of the seed, source video, and question, so the
+    same request always gets the same answer and repeated mock runs are identical.
+    It ignores the frames, so it says nothing about selector quality. Token counts
+    are not reported (None), because there is no tokenizer to measure them.
+    ``latency_ms_per_frame`` adds an artificial delay so latency plots are not flat.
+    """
+
+    def infer(request: InferenceRequest) -> BackendAnswer:
+        key = f"{seed}:{request.window.source_video_id}:{request.query or ''}"
+        digest = hashlib.sha256(key.encode()).digest()
+        probability = int.from_bytes(digest[:8], "big") / 2**64
+        if latency_ms_per_frame > 0:
+            sleep(latency_ms_per_frame * len(request.frames) / 1000)
+        return BackendAnswer(
+            text="Yes" if probability >= 0.5 else "No",
+            yes_probability=probability,
+        )
+
+    return infer

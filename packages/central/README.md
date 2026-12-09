@@ -46,6 +46,21 @@ C asks vLLM for the first token's top 20 logprobs and fills these result fields:
   `/v1/models`. Pass `--model-id` to set it, for example when vLLM loaded the
   weights from a local path. If neither is available, C reports `--model`.
 
+## Run vLLM and C together on one node
+
+`python -m gigacity_central.launch` starts C, checks the GPU against the model
+profile, starts vLLM on 127.0.0.1, waits for its `/health`, then reports ready at
+`/ready`. It is the central RunPod pod's start command; the experiment
+orchestrator builds its launch spec from a model profile and the experiment's
+serving overrides (`gigacity_central.serving_flags`, also used by
+`scripts/profile_env.py`). See
+[docs/EXPERIMENT_INFRASTRUCTURE.md](../../docs/EXPERIMENT_INFRASTRUCTURE.md).
+
+Collection endpoints, for the orchestrator (bearer `CENTRAL_ADMIN_TOKEN` when set):
+`/v1/records?run_id_prefix=...` (results logged with `--results-log`),
+`/v1/server-info`, `/v1/telemetry`, `/v1/engine-metrics`, and
+`/v1/logs/{vllm,launcher}`. `/v1/infer` itself has no auth yet.
+
 A/B still sends requests to C at `http://127.0.0.1:8200/v1/infer`. The example
 request has placeholder image bytes. Use the edge runner to send real JPEGs
 when checking vLLM.

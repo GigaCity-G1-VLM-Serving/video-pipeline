@@ -1,0 +1,22 @@
+# Live RunPod smoke test (needs explicit approval: it starts a paid GPU pod).
+# Checks one central pod and one edge pod, inference through /v1/infer, the full
+# model ID, prompt tokens and Yes probability in C's records, a 32-frame request,
+# result collection, and pod teardown, on 2 TAD clips.
+#   uv run python -m gigacity_evaluation run --config configs/experiments/smoke_runpod.yaml
+name: smoke-runpod
+seed: 0
+infrastructure:
+  mode: runpod
+central:
+  backend: vllm
+  model_profile: qwen3-vl-30b-a3b-fp8
+edge:
+  arms:
+    - {name: uniform-32, selector: uniform, budget: 32}
+workload:
+  dataset: tad
+  split: dev
+  questions_path: data/tad/dev_questions.json
+  labels_path: data/tad/dev_labels.json
+  limit_videos: 2
+  concurrency: 2

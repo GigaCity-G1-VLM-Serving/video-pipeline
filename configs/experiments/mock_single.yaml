@@ -1,0 +1,22 @@
+# One-arm mock experiment; the base for mock_sweep.yaml (edge.frame_budget and
+# workload.concurrency are swept there).
+name: mock
+seed: 0
+infrastructure:
+  mode: local_mock
+central:
+  backend: mock
+  mock:
+    latency_ms_per_frame: 2.0
+edge:
+  selector: uniform
+  frame_budget: 8
+workload:
+  dataset: synthetic
+  concurrency: 4
+  synthetic:
+    num_videos: 6
+    seconds: 4
+    fps: 10
+evaluation:
+  deadline_ms: 5000

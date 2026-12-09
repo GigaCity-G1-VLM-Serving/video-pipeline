@@ -12,6 +12,18 @@ import cv2
 import numpy as np
 
 from gigacity_edge.frames import probe
+from gigacity_edge.selector_adapter import (
+    BBox,
+    FrameSelector,
+    ScoredFrameSelector,
+    SelectionContext,
+    SelectionResult,
+    get_selector,
+    list_selectors,
+    register_selector,
+    select_frames,
+    unregister_selector,
+)
 
 SCAN_SIZE = (160, 90)
 MOTION_V2_SCAN_SIZE = (320, 180)
@@ -20,18 +32,6 @@ GENERIC_PROMPTS = (
     "a traffic accident",
     "a car crash on the road",
     "vehicles colliding at an intersection",
-)
-
-SELECTORS = (
-    "uniform",
-    "motion",
-    "clip",
-    "clip-generic",
-    "motion-v2",
-    "codec-pkt",
-    "yolo-interact",
-    "fusion-clip-motion",
-    "fusion-clip-yolo",
 )
 
 
@@ -446,6 +446,39 @@ def codec_pkt(
     return times, int((time.perf_counter() - start) * 1000)
 
 
+def fusion_scores(
+    path: str | Path,
+    duration_ms: int,
+    *,
+    secondary: str = "motion-v2",
+    config: Mapping[str, Any] | None = None,
+) -> list[tuple[int, float]]:
+    """Compute fused CLIP-generic + secondary score curve on a shared grid."""
+    cfg = config or {}
+    clip_curve = clip_scores(
+        path,
+        list(GENERIC_PROMPTS),
+        scan_fps=float(cfg.get("clip_scan_fps", 2.0)),
+    )
+    sec_selector = get_selector(secondary)
+    if not isinstance(sec_selector, ScoredFrameSelector):
+        raise TypeError(f"unsupported fusion secondary: {secondary}")
+    sec_ctx = SelectionContext(
+        video_path=Path(path),
+        duration_ms=duration_ms,
+        budget=1,
+        params=cfg,
+    )
+    sec_curve = sec_selector.score(sec_ctx)
+    return fuse_score_curves(
+        clip_curve,
+        sec_curve,
+        duration_ms,
+        alpha=float(cfg.get("alpha", 0.5)),
+        grid_fps=float(cfg.get("grid_fps", 4.0)),
+    )
+
+
 def fusion(
     path: str | Path,
     n: int,
@@ -454,34 +487,10 @@ def fusion(
     secondary: str = "motion-v2",
     config: Mapping[str, Any] | None = None,
 ) -> tuple[list[int], int]:
-    """Fuse CLIP-generic semantic scores with motion-v2 or yolo-interact scores."""
+    """Fuse CLIP-generic semantic scores with a scored secondary selector."""
     cfg = config or {}
     start = time.perf_counter()
-    clip_curve = clip_scores(
-        path,
-        list(GENERIC_PROMPTS),
-        scan_fps=float(cfg.get("clip_scan_fps", 2.0)),
-    )
-    if secondary == "motion-v2":
-        sec_curve = motion_v2_scores(
-            path,
-            scan_fps=float(cfg.get("scan_fps", 4.0)),
-            grid_rows=int(cfg.get("grid_rows", 4)),
-            grid_cols=int(cfg.get("grid_cols", 4)),
-        )
-    elif secondary == "yolo-interact":
-        from gigacity_edge.yolo_selector import yolo_interact_scores
-
-        sec_curve, _ = yolo_interact_scores(path, config=cfg)
-    else:
-        raise ValueError(f"unsupported fusion secondary: {secondary}")
-    fused = fuse_score_curves(
-        clip_curve,
-        sec_curve,
-        duration_ms,
-        alpha=float(cfg.get("alpha", 0.5)),
-        grid_fps=float(cfg.get("grid_fps", 4.0)),
-    )
+    fused = fusion_scores(path, duration_ms, secondary=secondary, config=cfg)
     times = pick_burst_peaks(fused, n, duration_ms, **_burst_kwargs(cfg))
     return times, int((time.perf_counter() - start) * 1000)
 
@@ -494,30 +503,47 @@ def select(
     query: str | None = None,
     config: Mapping[str, Any] | None = None,
 ) -> tuple[list[int], int]:
-    """Dispatch by selector name. Returns (times_ms, select_ms).
+    """Dispatch by selector name through the registry. Returns (times_ms, select_ms).
 
-    ``query`` is used only by "clip"; all other selectors ignore it.
+    ``query`` is passed to every selector via ``SelectionContext``; query-agnostic
+    selectors ignore it.
     """
-    if name == "uniform":
-        start = time.perf_counter()
-        times = uniform(duration_ms, n)
-        return times, int((time.perf_counter() - start) * 1000)
-    if name == "motion":
-        return motion(path, n, duration_ms)
-    if name == "clip":
-        return clip(path, n, duration_ms, query)
-    if name == "clip-generic":
-        return clip(path, n, duration_ms, None)
-    if name == "motion-v2":
-        return motion_v2(path, n, duration_ms, config)
-    if name == "codec-pkt":
-        return codec_pkt(path, n, duration_ms, config)
-    if name == "yolo-interact":
-        from gigacity_edge.yolo_selector import yolo_interact
+    result = select_frames(name, path, n, duration_ms, query=query, params=config)
+    return result.timestamps_ms, result.select_ms
 
-        return yolo_interact(path, n, duration_ms, config)
-    if name == "fusion-clip-motion":
-        return fusion(path, n, duration_ms, secondary="motion-v2", config=config)
-    if name == "fusion-clip-yolo":
-        return fusion(path, n, duration_ms, secondary="yolo-interact", config=config)
-    raise ValueError(f"unknown selector: {name}")
+
+SELECTORS = list_selectors()
+
+
+__all__ = [
+    "GENERIC_PROMPTS",
+    "MOTION_V2_SCAN_SIZE",
+    "SCAN_SIZE",
+    "SELECTORS",
+    "BBox",
+    "FrameSelector",
+    "ScoredFrameSelector",
+    "SelectionContext",
+    "SelectionResult",
+    "clip",
+    "clip_scores",
+    "codec_pkt",
+    "codec_pkt_scores",
+    "fuse_score_curves",
+    "fusion",
+    "fusion_scores",
+    "get_selector",
+    "list_selectors",
+    "motion",
+    "motion_scores",
+    "motion_v2",
+    "motion_v2_scores",
+    "pick_burst_peaks",
+    "pick_peaks",
+    "register_selector",
+    "score_packet_frames",
+    "select",
+    "select_frames",
+    "uniform",
+    "unregister_selector",
+]

@@ -41,14 +41,14 @@ from gigacity_edge.frames import (
     probe,
     read_frames_at,
 )
-from gigacity_edge.selectors import SELECTORS, select
+from gigacity_edge.selectors import get_selector, select_frames
 from gigacity_edge.standins.vllm_shim import (
     build_chat_request,
     call_vllm,
     parse_answer,
     yes_probability,
 )
-from gigacity_edge.yolo_selector import crop_roi, yolo_interact_with_rois
+from gigacity_edge.yolo_selector import crop_roi
 
 CSV_FIELDS = (
     "case_id",
@@ -137,9 +137,12 @@ class ArmConfig(BaseModel):
     adaptive: AdaptiveArmSpec | None = None
 
     def validate_arm(self) -> None:
-        valid = set(SELECTORS) | {"yolo-interact-roi"}
-        if self.selector not in valid:
-            raise ValueError(f"unknown selector {self.selector!r} in arm {self.name!r}")
+        try:
+            get_selector(self.selector)
+        except ValueError:
+            raise ValueError(
+                f"unknown selector {self.selector!r} in arm {self.name!r}"
+            ) from None
         if self.adaptive is None and self.budget is None:
             raise ValueError(f"arm {self.name!r} requires either budget or adaptive")
 
@@ -198,6 +201,12 @@ def _encode_selected(
     )
 
 
+def _resolve_selector_name(selector: str, *, roi_zoom: bool) -> str:
+    if roi_zoom and selector == "yolo-interact":
+        return "yolo-interact-roi"
+    return selector
+
+
 def _cache_key(
     video_path: Path,
     selector: str,
@@ -205,18 +214,20 @@ def _cache_key(
     roi_zoom: bool,
     selector_params: dict[str, Any],
     prep: PreprocessingConfig,
+    *,
+    query: str | None = None,
 ) -> str:
-    blob = json.dumps(
-        {
-            "video": str(video_path.resolve()),
-            "selector": selector,
-            "budget": budget,
-            "roi_zoom": roi_zoom,
-            "params": selector_params,
-            "prep": prep.model_dump(),
-        },
-        sort_keys=True,
-    )
+    payload: dict[str, Any] = {
+        "video": str(video_path.resolve()),
+        "selector": selector,
+        "budget": budget,
+        "roi_zoom": roi_zoom,
+        "params": selector_params,
+        "prep": prep.model_dump(),
+    }
+    if query is not None:
+        payload["query"] = query
+    blob = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:24]
 
 
@@ -229,13 +240,26 @@ def prepare_encoded_frames(
     selector_params: dict[str, Any],
     prep: PreprocessingConfig,
     cache_dir: Path | None = None,
+    query: str | None = None,
 ) -> tuple[int, list[SelectedFrame], int]:
     """Select, decode, resize, and JPEG-encode frames, with optional disk caching."""
+    eff_selector = _resolve_selector_name(selector, roi_zoom=roi_zoom)
+    adapter = get_selector(eff_selector)
+    effective_query = query if adapter.uses_query else None
+
     cache_file = None
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_file = cache_dir / (
-            _cache_key(video_path, selector, budget, roi_zoom, selector_params, prep)
+            _cache_key(
+                video_path,
+                eff_selector,
+                budget,
+                roi_zoom,
+                selector_params,
+                prep,
+                query=effective_query,
+            )
             + ".json"
         )
         if cache_file.is_file():
@@ -248,31 +272,17 @@ def prepare_encoded_frames(
 
     duration_ms, _, total_frames = probe(video_path)
     effective_budget = min(total_frames, budget)
-    use_roi = roi_zoom or selector == "yolo-interact-roi"
-    base_selector = "yolo-interact" if selector == "yolo-interact-roi" else selector
-
-    rois: dict[int, tuple[int, int, int, int]] = {}
-    if use_roi and base_selector == "yolo-interact":
-        # Reserve room for ROI zoom crops inside the total frame budget.
-        roi_count = min(
-            int(selector_params.get("roi_count", max(1, effective_budget // 4))),
-            max(0, effective_budget - 2),
-        )
-        base_count = max(1, effective_budget - roi_count)
-        times, rois, select_ms = yolo_interact_with_rois(
-            video_path,
-            base_count,
-            duration_ms,
-            config={**selector_params, "roi_count": roi_count},
-        )
-    else:
-        times, select_ms = select(
-            base_selector,
-            video_path,
-            effective_budget,
-            duration_ms,
-            config=selector_params,
-        )
+    selection = select_frames(
+        eff_selector,
+        video_path,
+        effective_budget,
+        duration_ms,
+        query=effective_query,
+        params=selector_params,
+    )
+    times = selection.timestamps_ms
+    rois = selection.rois
+    select_ms = selection.select_ms
 
     images = read_frames_at(video_path, times)
     encoded: list[SelectedFrame] = []
@@ -434,28 +444,37 @@ def run_experiment(
     if not videos:
         raise ValueError("No videos selected for this shard/limit")
 
-    # Pre-compute (and optionally disk-cache) frames for all (video, arm, budget) pairs.
-    prepared: dict[tuple[str, str, int], tuple[int, list[SelectedFrame], int]] = {}
-    for video_str, _ in videos:
+    # Pre-compute (and optionally disk-cache) frames for all (video, arm, budget, query) keys.
+    prepared: dict[
+        tuple[str, str, int, str | None], tuple[int, list[SelectedFrame], int]
+    ] = {}
+    for video_str, cases in videos:
         video_path = Path(video_str)
         for arm in config.arms:
+            eff_selector = _resolve_selector_name(arm.selector, roi_zoom=arm.roi_zoom)
+            per_question = get_selector(eff_selector).uses_query
+            queries: list[str | None] = (
+                [c["question"] for c in cases] if per_question else [None]
+            )
             budgets = (
                 [arm.adaptive.initial_budget, arm.adaptive.escalated_budget]
                 if arm.adaptive is not None
                 else [int(arm.budget or 16)]
             )
             for budget in budgets:
-                key = (video_str, arm.name, budget)
-                if key not in prepared:
-                    prepared[key] = prepare_encoded_frames(
-                        video_path,
-                        arm.selector,
-                        budget,
-                        roi_zoom=arm.roi_zoom,
-                        selector_params=arm.selector_params,
-                        prep=config.preprocessing,
-                        cache_dir=config.frame_cache_dir,
-                    )
+                for q in queries:
+                    key = (video_str, arm.name, budget, q)
+                    if key not in prepared:
+                        prepared[key] = prepare_encoded_frames(
+                            video_path,
+                            arm.selector,
+                            budget,
+                            roi_zoom=arm.roi_zoom,
+                            selector_params=arm.selector_params,
+                            prep=config.preprocessing,
+                            cache_dir=config.frame_cache_dir,
+                            query=q,
+                        )
 
     if prepare_only:
         print(
@@ -474,9 +493,13 @@ def run_experiment(
 
     def execute_case(task):
         video_str, case, arm = task
+        eff_selector = _resolve_selector_name(arm.selector, roi_zoom=arm.roi_zoom)
+        q_key = case["question"] if get_selector(eff_selector).uses_query else None
         if arm.adaptive is None:
             budget = int(arm.budget or 16)
-            duration_ms, frames, select_ms = prepared[(video_str, arm.name, budget)]
+            duration_ms, frames, select_ms = prepared[
+                (video_str, arm.name, budget, q_key)
+            ]
             req = _build_request(
                 config.run_name, case, duration_ms, frames, arm.selector
             )
@@ -492,7 +515,9 @@ def run_experiment(
             high_threshold=spec.high_threshold,
             escalate_on_missing_prob=spec.escalate_on_missing_prob,
         )
-        dur1, frames1, sel1 = prepared[(video_str, arm.name, spec.initial_budget)]
+        dur1, frames1, sel1 = prepared[
+            (video_str, arm.name, spec.initial_budget, q_key)
+        ]
         req1 = _build_request(config.run_name, case, dur1, frames1, arm.selector)
         r1 = _infer_one(
             req1, case, arm.name, arm.selector, sel1, config.endpoint, api_key
@@ -502,7 +527,9 @@ def run_experiment(
         r2 = None
         sel2 = 0
         if should_escalate(prob, acfg):
-            dur2, frames2, sel2 = prepared[(video_str, arm.name, spec.escalated_budget)]
+            dur2, frames2, sel2 = prepared[
+                (video_str, arm.name, spec.escalated_budget, q_key)
+            ]
             req2 = _build_request(config.run_name, case, dur2, frames2, arm.selector)
             r2 = _infer_one(
                 req2, case, arm.name, arm.selector, sel2, config.endpoint, api_key
