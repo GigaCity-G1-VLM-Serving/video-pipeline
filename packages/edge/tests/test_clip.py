@@ -106,11 +106,11 @@ def test_select_dispatches_clip_variants(video, monkeypatch):
 def test_prepare_passes_query_to_selector(video, monkeypatch):
     seen = []
 
-    def fake_select(name, path, n, duration_ms, query=None):
+    def fake_select_frames(name, path, n, duration_ms, *, query=None, params=None):
         seen.append((name, query))
-        return [0, 1000], 0
+        return selectors.SelectionResult(timestamps_ms=[0, 1000], select_ms=0)
 
-    monkeypatch.setattr("gigacity_edge.run.select", fake_select)
+    monkeypatch.setattr("gigacity_edge.run.select_frames", fake_select_frames)
     prepared = prepare(video, "clip", 4, "Did a crash occur?")
     assert seen == [("clip", "Did a crash occur?")]
     assert prepared.times_ms == [0, 1000] and len(prepared.frames) == 2
