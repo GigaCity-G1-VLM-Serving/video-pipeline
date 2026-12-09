@@ -1,99 +1,135 @@
-"""Minimal RunPod REST v2 helper (list, status, stop, terminate).
+"""RunPod REST v2 command line: model profiles to templates and pods.
 
 Reads RUNPOD_API_KEY from the environment or `.env` without ever printing it.
+`render` needs no key. Run from the repository root, for example:
+
+    python packages/edge/scripts/runpod_ctl.py render --profile qwen3-vl-30b-a3b-fp8
+    python packages/edge/scripts/runpod_ctl.py sync --profile qwen3-vl-30b-a3b-fp8
+    python packages/edge/scripts/runpod_ctl.py up --profile qwen3-vl-30b-a3b-fp8
+    python packages/edge/scripts/runpod_ctl.py down <pod-id>
+
+`up` starts a pod and waits until vLLM answers /health (cold starts take 5-20
+minutes), then prints the base URL. Pods bill until you run `down` or `stop`.
 """
 
 import argparse
 import json
-import os
-import urllib.error
-import urllib.request
-from pathlib import Path
+import sys
 
-BASE_URL = "https://api.runpod.io/v2/pods"
-
-
-def _load_api_key() -> str:
-    if key := os.environ.get("RUNPOD_API_KEY"):
-        return key.strip()
-    env_path = Path(".env")
-    if env_path.is_file():
-        for raw in env_path.read_text(encoding="utf-8").splitlines():
-            line = raw.strip()
-            if line.startswith("export "):
-                line = line[len("export ") :].strip()
-            if line.startswith("RUNPOD_API_KEY="):
-                return line.split("=", 1)[1].strip().strip("\"'")
-    raise SystemExit("RUNPOD_API_KEY not found in environment or .env")
+from gigacity_edge.model_profiles import load_profile
+from gigacity_edge.runpod import (
+    RunPodClient,
+    RunPodError,
+    create_pod,
+    pod_body,
+    sync_template,
+    template_body,
+    wait_ready,
+)
 
 
-def _request(path: str = "", *, method: str = "GET", body: dict | None = None) -> dict:
-    headers = {
-        "Authorization": f"Bearer {_load_api_key()}",
-        "User-Agent": "gigacity-edge/0.1",
-    }
-    data = None
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(body).encode()
-    req = urllib.request.Request(
-        f"{BASE_URL}{path}", data=data, headers=headers, method=method
+def _print_pod(pod: dict) -> None:
+    gpu = (pod.get("gpu") or {}).get("id")
+    print(
+        f"{pod.get('id')}  {pod.get('name', '')}  status={pod.get('status')}  "
+        f"gpu={gpu}  dc={pod.get('dataCenterId')}  cost=${pod.get('cost')}/hr"
     )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw) if raw.strip() else {}
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")[:300]
-        raise SystemExit(f"RunPod HTTP {error.code}: {detail}") from None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="List pods (all pages)")
+    p_list.add_argument("--filter", default="", help="Substring filter on pod name")
+    for name in ("status", "stop"):
+        sub.add_parser(name).add_argument("pod_id")
+    for name in ("down", "terminate"):
+        sub.add_parser(name, help="Delete a pod").add_argument("pod_id")
+
+    p_render = sub.add_parser("render", help="Print a v2 request body (no API call)")
+    p_render.add_argument("--profile", required=True)
+    p_render.add_argument("--kind", choices=("pod", "template"), default="pod")
+    p_render.add_argument("--gpu", help="GPU type id (default: first in profile)")
+    p_render.add_argument("--name", default="gigacity-pod")
+
+    p_sync = sub.add_parser("sync", help="Create or update the profile's template")
+    p_sync.add_argument("--profile", required=True)
+
+    p_up = sub.add_parser("up", help="Start a pod and wait for vLLM /health")
+    p_up.add_argument("--profile", required=True)
+    p_up.add_argument("--name", help="Pod name (default: gigacity-<profile>)")
+    p_up.add_argument("--template-id", help="Start from this template id")
+    p_up.add_argument("--no-wait", action="store_true")
+    p_up.add_argument("--timeout", type=float, help="Seconds to wait for /health")
+
+    p_wait = sub.add_parser("wait", help="Wait for an existing pod's vLLM /health")
+    p_wait.add_argument("pod_id")
+    p_wait.add_argument("--profile", required=True)
+    p_wait.add_argument("--timeout", type=float)
+    return parser
+
+
+def run(args: argparse.Namespace, client: RunPodClient) -> int:
+    if args.command == "render":
+        profile = load_profile(args.profile)
+        if args.kind == "template":
+            body = template_body(profile)
+        else:
+            body = pod_body(profile, args.name, args.gpu or profile.gpu_types[0])
+        print(json.dumps(body, indent=2))
+        return 0
+    if args.command == "list":
+        for pod in client.list_pods():
+            if args.filter in str(pod.get("name", "")):
+                _print_pod(pod)
+        return 0
+    if args.command == "status":
+        pod = client.get_pod(args.pod_id)
+        keys = ("id", "name", "status", "dataCenterId", "cost", "gpu")
+        print(json.dumps({key: pod.get(key) for key in keys}, indent=2))
+        return 0
+    if args.command == "stop":
+        result = client.stop_pod(args.pod_id)
+        print("STOP:", args.pod_id, result.get("status", "ok"))
+        return 0
+    if args.command in ("down", "terminate"):
+        client.delete_pod(args.pod_id)
+        print("DELETED:", args.pod_id)
+        return 0
+    if args.command == "sync":
+        template_id, created = sync_template(client, load_profile(args.profile))
+        print(("CREATED" if created else "UPDATED"), "template", template_id)
+        return 0
+    if args.command in ("up", "wait"):
+        profile = load_profile(args.profile)
+        if args.command == "up":
+            name = args.name or f"gigacity-{profile.name}"
+            pod = create_pod(client, profile, name, args.template_id)
+            pod_id = pod["id"]
+            gpu = (pod.get("gpu") or {}).get("id")
+            print(f"POD {pod_id} on {gpu} (cost ${pod.get('cost')}/hr)", flush=True)
+            if args.no_wait:
+                return 0
+        else:
+            pod_id = args.pod_id
+
+        def report(status: str) -> None:
+            print("status:", status, flush=True)
+
+        url = wait_ready(client, pod_id, profile, args.timeout, on_status=report)
+        print(f"READY {url}  (stop it with: runpod_ctl.py down {pod_id})")
+        return 0
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True)
-    p_list = sub.add_parser("list")
-    p_list.add_argument("--filter", default="ac3354", help="Substring filter on name")
-    p_status = sub.add_parser("status")
-    p_status.add_argument("pod_id")
-    p_stop = sub.add_parser("stop")
-    p_stop.add_argument("pod_id")
-    p_term = sub.add_parser("terminate")
-    p_term.add_argument("pod_id")
-    args = parser.parse_args(argv)
-
-    if args.command == "list":
-        pods = _request().get("pods", [])
-        for p in pods:
-            name = str(p.get("name", ""))
-            if args.filter and args.filter not in name:
-                continue
-            gpu = (p.get("gpu") or {}).get("id")
-            print(
-                f"{p.get('id')}  {name}  status={p.get('status')}  "
-                f"gpu={gpu}  dc={p.get('dataCenterId')}  cost=${p.get('cost')}/hr"
-            )
-        return 0
-    if args.command == "status":
-        p = _request(f"/{args.pod_id}")
-        print(
-            json.dumps(
-                {
-                    k: p.get(k)
-                    for k in ("id", "name", "status", "dataCenterId", "cost", "gpu")
-                },
-                indent=2,
-            )
-        )
-        return 0
-    if args.command == "stop":
-        res = _request(f"/{args.pod_id}/action", method="POST", body={"action": "stop"})
-        print("STOP:", args.pod_id, res.get("status", "ok"))
-        return 0
-    if args.command == "terminate":
-        _request(f"/{args.pod_id}", method="DELETE")
-        print("TERMINATED:", args.pod_id)
-        return 0
-    return 1
+    args = build_parser().parse_args(argv)
+    try:
+        return run(args, RunPodClient())
+    except (RunPodError, FileNotFoundError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

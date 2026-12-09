@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# Generated files: collapsed in GitHub diffs, excluded from language stats.
+docs/results/data/** linguist-generated=true
+uv.lock linguist-generated=true

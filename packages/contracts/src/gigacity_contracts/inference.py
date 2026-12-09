@@ -5,6 +5,7 @@
 (B -> D) are A/B proposals for the parts that request does not cover yet.
 """
 
+from itertools import pairwise
 from typing import Literal, Self
 
 from pydantic import (
@@ -17,7 +18,9 @@ from pydantic import (
 
 from gigacity_contracts.windows import WindowMetadata
 
-FrameBudget = Literal[4, 8, 16]
+# Fixed per-window frame budgets an edge run may record. 32 covers the December 1
+# TAD arms such as motion-v2-32 (#17); C's budget feedback proposal is separate.
+FrameBudget = Literal[4, 8, 16, 32]
 InferenceStatus = Literal["completed", "rejected", "failed", "late"]
 ParsedAnswer = Literal["yes", "no", "unparsed"]
 EdgeStatus = Literal["sent", "link_limited", "dropped", "skipped"]
@@ -91,10 +94,7 @@ class InferenceRequest(BaseModel):
                 "all frame timestamps must fall inside [window.start_ms, window.end_ms)"
             )
 
-        if any(
-            current >= following
-            for current, following in zip(timestamps, timestamps[1:])
-        ):
+        if any(current >= following for current, following in pairwise(timestamps)):
             raise ValueError("frame timestamps must be strictly increasing")
 
         expected_bytes = sum(frame.byte_count for frame in self.frames)
@@ -163,7 +163,7 @@ class EdgeRecord(BaseModel):
         times = self.selected_capture_ms
         if len(times) > self.frame_budget:
             raise ValueError("selected frames must not exceed frame_budget")
-        if any(later <= earlier for earlier, later in zip(times, times[1:])):
+        if any(later <= earlier for earlier, later in pairwise(times)):
             raise ValueError("selected_capture_ms must be strictly increasing")
         if any(not self.window.start_ms <= t < self.window.end_ms for t in times):
             raise ValueError("selected_capture_ms must fall inside the window")
