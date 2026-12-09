@@ -18,7 +18,9 @@ from pydantic import (
 
 from gigacity_contracts.windows import WindowMetadata
 
-FrameBudget = Literal[4, 8, 16]
+# Fixed per-window frame budgets an edge run may record. 32 covers the December 1
+# TAD arms such as motion-v2-32 (#17); C's budget feedback proposal is separate.
+FrameBudget = Literal[4, 8, 16, 32]
 InferenceStatus = Literal["completed", "rejected", "failed", "late"]
 ParsedAnswer = Literal["yes", "no", "unparsed"]
 EdgeStatus = Literal["sent", "link_limited", "dropped", "skipped"]

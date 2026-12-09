@@ -87,6 +87,8 @@ def test_failed_result_may_omit_answer():
         {"selected_capture_ms": [12000]},
         {"selected_capture_ms": [1, 2, 3, 4, 5]},
         {"status": "lost"},
+        {"frame_budget": 24},
+        {"frame_budget": 64},
     ],
 )
 def test_invalid_edge_records_are_rejected(update):
@@ -103,3 +105,28 @@ def test_dropped_window_is_recordable():
         "round_trip_ms": None,
     }
     assert EdgeRecord.model_validate(data).status == "dropped"
+
+
+@pytest.mark.parametrize("budget", [4, 8, 16, 32])
+def test_fixed_frame_budgets_are_accepted(budget):
+    window = load("edge_record.json")["window"]
+    step = (window["end_ms"] - window["start_ms"]) // budget
+    data = {
+        **load("edge_record.json"),
+        "frame_budget": budget,
+        "selected_capture_ms": [window["start_ms"] + i * step for i in range(budget)],
+    }
+    record = EdgeRecord.model_validate(data)
+    assert record.frame_budget == budget
+    assert len(record.selected_capture_ms) == budget
+
+
+def test_32_frame_record_rejects_a_33rd_frame():
+    window = load("edge_record.json")["window"]
+    data = {
+        **load("edge_record.json"),
+        "frame_budget": 32,
+        "selected_capture_ms": [window["start_ms"] + i for i in range(33)],
+    }
+    with pytest.raises(ValidationError):
+        EdgeRecord.model_validate(data)
