@@ -3,6 +3,8 @@ members = ["packages/*"]
 
 [tool.uv.sources]
 gigacity-contracts = { workspace = true }
+gigacity-central = { workspace = true }
+gigacity-edge = { workspace = true }
 
 [dependency-groups]
 dev = [

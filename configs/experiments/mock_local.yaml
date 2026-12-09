@@ -1,0 +1,40 @@
+# Zero-GPU, zero-credential end-to-end experiment on this machine.
+#   uv run python -m gigacity_evaluation run --config configs/experiments/mock_local.yaml
+# Runs the real orchestration path: C's server (synthetic backend) and the edge
+# agent as local threads, A/B's runner and selectors on generated clips, then
+# collection, metrics, and reports. Results are synthetic and labelled as such.
+name: mock-local
+description: Local mock of the full edge-to-central experiment path
+seed: 0
+
+infrastructure:
+  mode: local_mock
+
+central:
+  backend: mock
+  endpoint_mode: central_api
+  mock:
+    latency_ms_per_frame: 2.0
+
+edge:
+  arms:
+    - {name: uniform-4, selector: uniform, budget: 4}
+    - {name: uniform-8, selector: uniform, budget: 8}
+    - {name: motion-v2-8, selector: motion-v2, budget: 8}
+  max_image_side: 448
+  jpeg_quality: 85
+
+workload:
+  dataset: synthetic
+  mode: closed_loop
+  concurrency: 4
+  synthetic:
+    num_videos: 8
+    seconds: 4
+    fps: 10
+
+evaluation:
+  deadline_ms: 5000
+
+results:
+  output_dir: results
