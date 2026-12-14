@@ -8,122 +8,40 @@ Run: VLLM_API_KEY=... python -m gigacity_edge.standins.vllm_shim \
 """
 
 import argparse
-import json
-import math
 import os
-import string
 import time
-import urllib.request
 from http.server import ThreadingHTTPServer
 
 from gigacity_contracts import InferenceRequest, InferenceResult
+from gigacity_edge.prompting import (
+    ANSWER_SUFFIX,
+    DEFAULT_QUERY,
+    PROMPT_VARIANTS,
+    TOP_LOGPROBS,
+    build_chat_request,
+    parse_answer,
+    yes_probability,
+)
+from gigacity_edge.serving_client import call_vllm
 from gigacity_edge.standins._http import make_server, unix_ms
+
+# Prompt and answer helpers live in gigacity_edge.prompting. They are re-exported
+# here because existing callers import them from this module.
+__all__ = [
+    "ANSWER_SUFFIX",
+    "DEFAULT_QUERY",
+    "PROMPT_VARIANTS",
+    "TOP_LOGPROBS",
+    "build_chat_request",
+    "build_server",
+    "call_vllm",
+    "parse_answer",
+    "shim_result",
+    "yes_probability",
+]
 
 DEFAULT_MODEL = "qwen2.5-vl-7b"
 DEFAULT_MODEL_ID = "qwen2.5-vl-7b-instruct@cc594898 vllm-v0.11.0 ab-test-server"
-ANSWER_SUFFIX = " Answer only Yes or No."
-# Used when a request carries no query (live monitoring, C/D plan section 3.1).
-DEFAULT_QUERY = "Did any traffic collision occur during the shown observation window?"
-
-# Prompt variants. "v1" is the November 10-11 prompt and must stay unchanged.
-PROMPT_VARIANTS: dict[str, dict[str, str | None]] = {
-    "v1": {"preamble": None, "suffix": ANSWER_SUFFIX},
-    "v2-context": {
-        "preamble": "These are frames from a fixed traffic CCTV camera, in time order.",
-        "suffix": ANSWER_SUFFIX,
-    },
-    "v3-careful": {
-        "preamble": None,
-        "suffix": " Look carefully at every frame for any collision or crash, even "
-        "brief or partly visible. Answer only Yes or No.",
-    },
-}
-TOP_LOGPROBS = 20
-
-
-def build_chat_request(
-    request: InferenceRequest,
-    model: str,
-    variant: str = "v1",
-    logprobs: bool = False,
-) -> dict:
-    """OpenAI chat payload: interleaved frame captions and images, then the question.
-
-    With the defaults the payload is identical to the November 10-11 runs.
-    ``logprobs`` only asks vLLM to report token probabilities; with temperature 0 it
-    does not change the generated answer.
-    """
-    prompt = PROMPT_VARIANTS[variant]
-    content: list[dict] = []
-    if prompt["preamble"]:
-        content.append({"type": "text", "text": prompt["preamble"]})
-    for index, frame in enumerate(request.frames, start=1):
-        content.append(
-            {
-                "type": "text",
-                "text": f"Frame {index} at {frame.capture_ms / 1000:.1f} s:",
-            }
-        )
-        content.append(
-            {
-                "type": "image_url",
-                "image_url": {"url": frame.data_ref},
-            }
-        )
-    question = request.query or DEFAULT_QUERY
-    content.append({"type": "text", "text": question + prompt["suffix"]})
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": content}],
-        "temperature": 0,
-        "max_tokens": 16,
-    }
-    if logprobs:
-        payload["logprobs"] = True
-        payload["top_logprobs"] = TOP_LOGPROBS
-    return payload
-
-
-def parse_answer(text: str | None) -> str:
-    """Map raw model text to yes, no, or unparsed using its first word."""
-    words = (text or "").strip().lower().split()
-    if not words:
-        return "unparsed"
-    first = words[0].strip(string.punctuation)
-    return first if first in ("yes", "no") else "unparsed"
-
-
-def yes_probability(response: dict) -> float | None:
-    """P(yes) / (P(yes) + P(no)) from the first generated token's top logprobs."""
-    try:
-        first = response["choices"][0]["logprobs"]["content"][0]
-        candidates = first.get("top_logprobs") or [first]
-    except (KeyError, IndexError, TypeError):
-        return None
-    totals = {"yes": 0.0, "no": 0.0}
-    for candidate in candidates:
-        word = str(candidate.get("token", "")).strip().strip(string.punctuation).lower()
-        if word in totals and candidate.get("logprob") is not None:
-            totals[word] += math.exp(candidate["logprob"])
-    if totals["yes"] <= 0 or totals["no"] <= 0:
-        return None
-    return totals["yes"] / (totals["yes"] + totals["no"])
-
-
-def call_vllm(url: str, api_key: str | None, payload: dict, timeout_s: float) -> dict:
-    # RunPod's proxy sits behind Cloudflare, which rejects urllib's default
-    # User-Agent with HTTP 403 (error 1010).
-    headers = {"Content-Type": "application/json", "User-Agent": "gigacity-edge/0.1"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    http_request = urllib.request.Request(
-        url.rstrip("/") + "/v1/chat/completions",
-        data=json.dumps(payload).encode(),
-        headers=headers,
-        method="POST",
-    )
-    with urllib.request.urlopen(http_request, timeout=timeout_s) as response:
-        return json.loads(response.read())
 
 
 def shim_result(
