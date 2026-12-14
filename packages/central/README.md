@@ -35,6 +35,17 @@ uv run --no-sync python -m gigacity_central.server \
   --model qwen3-vl-30b-a3b --port 8200
 ```
 
+C asks vLLM for the first token's top 20 logprobs and fills these result fields:
+
+- `yes_probability`: P(Yes) / (P(Yes) + P(No)), the same formula as the edge's
+  `direct_vllm` mode, so ROC AUC and EcoFrame escalation work through C. It is
+  `null` when Yes or No is missing from the top logprobs.
+- `prompt_tokens` and `completion_tokens`: from vLLM's `usage`.
+- `model_id`: the full model ID, for example `Qwen/Qwen3-VL-30B-A3B-Instruct-FP8`.
+  C reads it at startup from the `root` that vLLM lists for `--model` at
+  `/v1/models`. Pass `--model-id` to set it, for example when vLLM loaded the
+  weights from a local path. If neither is available, C reports `--model`.
+
 A/B still sends requests to C at `http://127.0.0.1:8200/v1/infer`. The example
 request has placeholder image bytes. Use the edge runner to send real JPEGs
 when checking vLLM.

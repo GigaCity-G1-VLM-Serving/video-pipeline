@@ -17,6 +17,7 @@ A/B-operated vLLM servers, not C's service. See the matching write-ups in
 | `2026-11-11-pilot80-q30-answers.csv` | 80-video pilot: Qwen3-VL-30B-A3B FP8 (H100), uniform, motion, clip-generic, 4/8/16 frames |
 | `2026-11-11-pilot80-capture.csv` | Selector event capture, no VLM: uniform, motion, clip, clip-generic |
 | `event-oracle-diagnostics.csv` | Eight frames placed on the annotated event (uses labels; diagnostic only) |
+| `2026-12-01-c-scheduling-l40s.csv` | C scheduling configs through `/v1/infer`: Qwen3-VL-30B-A3B FP8, L40S, 8 uniform frames, concurrency 1–16 (C measurement, not A/B) |
 
 ## Columns
 

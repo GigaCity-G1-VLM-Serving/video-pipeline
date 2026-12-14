@@ -36,6 +36,7 @@ date in the same change that implements the decision.
 
 | # | Decision | Status | Source and notes |
 |---|---|---|---|
+| 12a | Fixed-budget runs may use 4, 8, 16, or 32 frames; `FrameBudget` includes 32 so `EdgeRecord` can log 32-frame arms such as `motion-v2-32`. C's budget feedback (#19) still proposes only 4, 8, or 16 | proposed | Issue #17; December 1 TAD sweeps. Needs A/B and C/D sign-off |
 | 13 | Records are JSONL, one file per component per run, joined on `run_id` and `window_id` | proposed | C/D plan assumes logs; spans can come later |
 | 14 | Every window has an edge record and a result status; a window without a completed result counts as a miss | proposed | Draft `EdgeRecord` and `InferenceResult` |
 | 15 | Pilot uses TAR train yes/no questions (test answers are hidden), split by source video, with saved IDs and seed | proposed | Temporary A/B pilot list until D's manifest exists |

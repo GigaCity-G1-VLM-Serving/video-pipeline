@@ -59,7 +59,7 @@ def main() -> None:
     parser.add_argument("--url", default="http://127.0.0.1:8200")
     parser.add_argument("--model", default="qwen3-vl-30b-a3b")
     parser.add_argument("--selector", choices=sorted(SELECTORS), default="uniform")
-    parser.add_argument("--budget", choices=(4, 8, 16), type=int, default=8)
+    parser.add_argument("--budget", choices=(4, 8, 16, 32), type=int, default=8)
     parser.add_argument("--levels", nargs="+", type=int, default=[1, 4, 8, 16])
     parser.add_argument(
         "--limit", type=int, default=32, help="Measured videos per level"

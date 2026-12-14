@@ -71,6 +71,9 @@ so evaluation can set a Yes threshold on calibration data instead of using raw t
 windows that were never sent (`dropped`, `skipped`) or sent partially
 (`link_limited`). It records the selector, budget, selected capture times, bytes,
 per-stage edge durations, B-clock round trip, and any simulated network delay.
+`frame_budget` is the fixed budget the edge was asked for: 4, 8, 16, or 32 frames
+(32 added for the December 1 32-frame arms, issue #17). A window may send fewer
+frames than its budget, never more.
 
 Clocks: `*_ms` offsets are source-video time; `*_unix_ms` values are wall-clock and
 used only for latency; `*_duration_ms` and stage `*_ms` fields are measured on one

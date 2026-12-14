@@ -8,7 +8,13 @@ import string
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from gigacity_central.backends import Backend, BackendError, vllm_backend
+from gigacity_central.backends import (
+    Backend,
+    BackendAnswer,
+    BackendError,
+    vllm_backend,
+    vllm_model_root,
+)
 from gigacity_contracts import InferenceRequest, InferenceResult
 
 JPEG_DATA_URI = "data:image/jpeg;base64,"
@@ -72,14 +78,20 @@ def build_server(
 
             started = time.perf_counter()
             try:
-                raw_answer = backend(request)
+                output = backend(request)
             except BackendError:
                 status = "failed"
-                raw_answer = None
+                details = BackendAnswer(text=None)
                 answer = None
                 frames_used = 0
             else:
                 status = "completed"
+                details = (
+                    output
+                    if isinstance(output, BackendAnswer)
+                    else BackendAnswer(text=output)
+                )
+                raw_answer = details.text
                 words = (raw_answer or "").lower().split(maxsplit=1)
                 first_word = words[0].strip(string.punctuation) if words else ""
                 answer = first_word if first_word in ("yes", "no") else "unparsed"
@@ -89,10 +101,13 @@ def build_server(
                 run_id=request.run_id,
                 window_id=request.window.window_id,
                 status=status,
-                answer_text=raw_answer,
+                answer_text=details.text,
                 answer=answer,
+                yes_probability=details.yes_probability,
                 model_id=model_id,
                 frames_used=frames_used,
+                prompt_tokens=details.prompt_tokens,
+                completion_tokens=details.completion_tokens,
                 received_at_unix_ms=received_ms,
                 completed_at_unix_ms=time.time_ns() // 1_000_000,
                 inference_duration_ms=round((time.perf_counter() - started) * 1000),
@@ -110,6 +125,14 @@ def main() -> None:
     mode.add_argument("--synthetic", action="store_true")
     mode.add_argument("--vllm-url", help="vLLM base URL without /v1")
     parser.add_argument("--model", help="Model name listed by vLLM at /v1/models")
+    parser.add_argument(
+        "--model-id",
+        help=(
+            "Full model ID to report in results, for example "
+            "Qwen/Qwen3-VL-30B-A3B-Instruct-FP8. Default: the model vLLM lists "
+            "for --model at /v1/models, else --model"
+        ),
+    )
     parser.add_argument("--backend-timeout", type=float, default=120.0)
     args = parser.parse_args()
 
@@ -123,11 +146,16 @@ def main() -> None:
             parser.error("--vllm-url requires --model")
         if args.backend_timeout <= 0:
             parser.error("--backend-timeout must be positive")
-        model_id = args.model
+        api_key = os.environ.get("VLLM_API_KEY")
+        model_id = (
+            args.model_id
+            or vllm_model_root(args.vllm_url, args.model, api_key=api_key, timeout=10.0)
+            or args.model
+        )
         backend = vllm_backend(
             args.vllm_url,
             args.model,
-            api_key=os.environ.get("VLLM_API_KEY"),
+            api_key=api_key,
             timeout=args.backend_timeout,
         )
 
