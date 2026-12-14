@@ -7,14 +7,17 @@ a different event than the question, so treat capture as an approximate signal.
 """
 
 import argparse
-import functools
 import json
 import statistics
 import time
 from pathlib import Path
 
-from gigacity_edge import selectors
 from gigacity_edge.frames import probe
+from gigacity_edge.selector_adapter import (
+    ScoredFrameSelector,
+    SelectionContext,
+    get_selector,
+)
 
 TOLERANCE_MS = 1000
 
@@ -60,55 +63,39 @@ class Scans:
     def scores(
         self, name: str, path: Path, query: str | None, duration_ms: int | None = None
     ):
-        if name == "motion":
-            return self._compute(
-                ("motion", path), functools.partial(selectors.motion_scores, path)
-            )
-        if name == "motion-v2":
-            return self._compute(
-                ("motion-v2", path), functools.partial(selectors.motion_v2_scores, path)
-            )
-        if name == "codec-pkt":
-            return self._compute(
-                ("codec-pkt", path), functools.partial(selectors.codec_pkt_scores, path)
-            )
-        if name == "yolo-interact":
-            from gigacity_edge.yolo_selector import yolo_interact_scores
-
-            return self._compute(
-                ("yolo-interact", path), lambda: yolo_interact_scores(path)[0]
-            )
-        if name in ("fusion-clip-motion", "fusion-clip-yolo"):
-            clip_s, clip_t = self.scores("clip-generic", path, None, duration_ms)
-            sec_name = "motion-v2" if name == "fusion-clip-motion" else "yolo-interact"
-            sec_s, sec_t = self.scores(sec_name, path, None, duration_ms)
-            dur = duration_ms if duration_ms is not None else probe(path)[0]
-            key = (name, path)
-            if key not in self.cache:
-                t0 = time.perf_counter()
-                fused = selectors.fuse_score_curves(clip_s, sec_s, dur)
-                self.cache[key] = (fused, clip_t + sec_t + (time.perf_counter() - t0))
-            return self.cache[key]
-
-        texts = [query] if (name == "clip" and query) else selectors.GENERIC_PROMPTS
-        return self._compute(
-            ("clip", path, tuple(texts)),
-            functools.partial(selectors.clip_scores, path, texts),
+        selector = get_selector(name)
+        if not isinstance(selector, ScoredFrameSelector):
+            raise TypeError(f"selector {name!r} does not expose a score curve")
+        dur = duration_ms if duration_ms is not None else probe(path)[0]
+        ctx = SelectionContext(
+            video_path=path,
+            duration_ms=dur,
+            budget=1,
+            query=query,
         )
+        key = selector.score_cache_key(ctx)
+        if key not in self.cache and hasattr(selector, "component_selectors"):
+            comp_a, comp_b = selector.component_selectors
+            curve_a, time_a = self.scores(comp_a, path, None, dur)
+            curve_b, time_b = self.scores(comp_b, path, None, dur)
+            started = time.perf_counter()
+            fused = selector.fuse_component_scores((curve_a, curve_b), ctx)
+            self.cache[key] = (fused, time_a + time_b + (time.perf_counter() - started))
+            return self.cache[key]
+        return self._compute(key, lambda: selector.score(ctx))
 
     def select(self, name, path, budget, duration_ms, query):
-        if name == "uniform":
-            return selectors.uniform(duration_ms, budget)
-        scores, _ = self.scores(name, path, query, duration_ms)
-        if name in (
-            "motion-v2",
-            "codec-pkt",
-            "yolo-interact",
-            "fusion-clip-motion",
-            "fusion-clip-yolo",
-        ):
-            return selectors.pick_burst_peaks(scores, budget, duration_ms)
-        return selectors.pick_peaks(scores, budget, duration_ms)
+        selector = get_selector(name)
+        ctx = SelectionContext(
+            video_path=Path(path),
+            duration_ms=duration_ms,
+            budget=budget,
+            query=query,
+        )
+        if isinstance(selector, ScoredFrameSelector):
+            scores, _ = self.scores(name, Path(path), query, duration_ms)
+            return selector.pick_from_scores(scores, ctx)
+        return selector.select(ctx).timestamps_ms
 
 
 def summarize(rows: list[dict]) -> list[dict]:

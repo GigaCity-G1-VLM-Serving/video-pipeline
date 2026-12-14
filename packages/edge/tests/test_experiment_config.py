@@ -114,7 +114,7 @@ def test_prepare_encoded_frames_uses_disk_cache(tmp_path, monkeypatch):
         raise AssertionError("should have hit disk cache")
 
     monkeypatch.setattr("gigacity_edge.experiment.probe", _boom)
-    monkeypatch.setattr("gigacity_edge.experiment.select", _boom)
+    monkeypatch.setattr("gigacity_edge.experiment.select_frames", _boom)
 
     dur2, frames2, sel2 = prepare_encoded_frames(
         video_path,
