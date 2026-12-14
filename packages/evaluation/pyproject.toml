@@ -1,10 +1,21 @@
 [project]
 name = "gigacity-evaluation"
 version = "0.1.0"
-description = "GigaCity evaluation package"
+description = "GigaCity experiment orchestration, workload, and evaluation (C/D)"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["gigacity-contracts"]
+dependencies = [
+    "gigacity-central",
+    "gigacity-contracts",
+    "gigacity-edge",
+    "pydantic>=2.7,<3",
+    "pyyaml>=6.0.2",
+]
+
+[project.optional-dependencies]
+plot = [
+    "matplotlib>=3.9",
+]
 
 [build-system]
 requires = ["hatchling>=1.26"]

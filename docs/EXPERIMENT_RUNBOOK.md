@@ -2,6 +2,11 @@
 
 This guide explains how to configure, run, and evaluate the A/B edge frame-selection pipeline on a laptop, RunPod, a dedicated GPU server, or a Docker container.
 
+> **Edge-to-central experiments.** To deploy edge and central nodes, run the
+> workload through C, and collect and compare results from one YAML file, see
+> [EXPERIMENT_INFRASTRUCTURE.md](EXPERIMENT_INFRASTRUCTURE.md). It runs the runner
+> below once per arm; everything in this runbook still works on its own.
+
 ## 1. Setup
 
 ### System requirements

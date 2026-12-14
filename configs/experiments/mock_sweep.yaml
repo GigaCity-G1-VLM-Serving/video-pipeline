@@ -1,0 +1,7 @@
+# Mock sweep: the same runner over several settings, then one comparison report.
+#   uv run python -m gigacity_evaluation sweep --config configs/experiments/mock_sweep.yaml
+name: mock-sweep
+base_config: mock_single.yaml
+sweep:
+  edge.frame_budget: [4, 8, 16, 32]
+  workload.concurrency: [1, 4]

@@ -1,0 +1,56 @@
+# Edge node: one RunPod CPU pod that replays the dataset, selects and encodes
+# frames with A/B's pipeline, and sends requests to the central API. It runs the
+# gigacity_evaluation edge agent, which receives each job's configuration and the
+# central endpoint from the orchestrator over HTTP.
+#
+# This is an emulated edge on cloud CPUs. Its timings are not measurements of
+# physical edge hardware such as a Jetson Orin Nano; run metadata says so.
+name: edge
+role: edge
+provider: runpod
+
+# Plain Python image; git, ffmpeg (for the codec-pkt selector) and uv are
+# installed at start. Pinned by tag; record a digest here to pin it exactly.
+image: python:3.12-slim-bookworm
+apt_packages: [git, ffmpeg]
+uv_version: "0.11.32"
+# Extras from packages/edge to install, for selectors that need them:
+# clip (clip-generic, fusion-*), yolo (yolo-interact*). Empty: core selectors only.
+uv_extras: []
+
+compute:
+  kind: cpu
+  # RunPod CPU flavor IDs, tried in order. List valid IDs with
+  # GET https://api.runpod.io/v2/catalog/cpus. cpu5c is the example from
+  # RunPod's API reference; check it against your account's catalog.
+  cpu_flavor_ids: [cpu5c]
+  # vCPUs: a power of two that the flavor offers. RAM follows from the flavor.
+  vcpu_count: 8
+
+cloud: SECURE
+data_center_ids: []
+
+disk_gb: 40
+
+storage:
+  # Environment variable holding the ID of a RunPod network volume that already
+  # contains the dataset (see the runbook for how to populate it). CPU pods
+  # support network volumes but not a pod-local persistent volume.
+  network_volume_id_env: GIGACITY_EDGE_VOLUME_ID
+  mount_path: /workspace
+  # The repository's data/ directory points here, so manifest paths such as
+  # data/tad/eval_questions.json resolve on the pod.
+  dataset_dir: /workspace/data
+  # Agent work directory (runs, frame cache).
+  state_dir: /workspace/gigacity-edge
+
+ports:
+  agent: 8300
+
+repository:
+  url: https://github.com/GigaCity-G1-VLM-Serving/video-pipeline.git
+  token_secret: null
+
+readiness:
+  startup_timeout_s: 1200
+  poll_s: 15

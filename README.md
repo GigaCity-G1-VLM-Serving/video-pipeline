@@ -15,6 +15,7 @@ pending. See the [plan](docs/plan.md) and [decision log](docs/decisions.md).
 | [docs/decisions.md](docs/decisions.md) | Canonical decision log: agreed, proposed, open |
 | [docs/architecture.md](docs/architecture.md) | Components, ownership, and data flow |
 | [docs/contracts.md](docs/contracts.md) | Shared message semantics; models in `packages/contracts` |
+| [docs/EXPERIMENT_INFRASTRUCTURE.md](docs/EXPERIMENT_INFRASTRUCTURE.md) | Run an edge-to-central experiment from one YAML file: local mock, existing endpoints, or RunPod pods; sweeps and comparisons |
 | [docs/research/](docs/research/) | Historical research snapshots, not current decisions |
 | Team Google Docs | Discussion, proposals, meeting notes, mentor feedback |
 
@@ -40,12 +41,28 @@ tests run on a normal laptop.
 `format` sorts Python imports and runs Ruff's formatter. `test` discovers package-local
 pytest tests. EditorConfig and editor settings handle basic text conventions.
 
+## Run an experiment
+
+```bash
+uv sync --locked --all-packages
+# Zero-GPU mock of the whole path (C server, edge agent, A/B runner, metrics):
+uv run python -m gigacity_evaluation run --config configs/experiments/mock_local.yaml
+# Remote: one central GPU pod (vLLM + C) and one edge CPU pod, deleted afterwards.
+uv run python -m gigacity_evaluation run --config configs/experiments/baseline_runpod.yaml --dry-run
+```
+
+Results go to `results/<experiment>/<run_id>/`. See
+[docs/EXPERIMENT_INFRASTRUCTURE.md](docs/EXPERIMENT_INFRASTRUCTURE.md).
+
 ## Layout and ownership
 
 - `packages/contracts`: shared Pydantic types; Aditya coordinates cross-team review.
 - `packages/edge`: A/B, Aditya and Aryan; evidence selection and transport.
 - `packages/central`: C, owned by the C/D team; admission, serving, and budgeting.
-- `packages/evaluation`: D, owned by the C/D team; workload, replay, and scoring.
+- `packages/evaluation`: D, owned by the C/D team; workload, replay, scoring, and
+  the experiment orchestrator (`python -m gigacity_evaluation`).
+- `configs/`: `models/` (model profiles), `infrastructure/` (edge and central nodes),
+  `experiments/` (whole experiments and sweeps), and A/B's runner configs.
 - `docs`: [architecture](docs/architecture.md) and [draft contracts](docs/contracts.md).
 
 Each package has its own `pyproject.toml`, `src/`, and `tests/` directory. The virtual
