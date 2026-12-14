@@ -518,7 +518,7 @@ requires-dist = [
     { name = "onnxruntime", marker = "extra == 'clip'", specifier = ">=1.31.0,<1.31.1" },
     { name = "opencv-python-headless", specifier = ">=5.0.0.93" },
     { name = "pyyaml", specifier = ">=6.0.2" },
-    { name = "tokenizers", marker = "extra == 'clip'", specifier = ">=0.23.3,<24" },
+    { name = "tokenizers", marker = "extra == 'clip'", specifier = ">=0.23.3,<0.24" },
     { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3" },
 ]
 provides-extras = ["clip", "yolo", "plot"]

@@ -9,9 +9,9 @@ from gigacity_contracts.inference import (
 from gigacity_contracts.windows import WindowMetadata
 
 __all__ = [
-    "WindowMetadata",
-    "SelectedFrame",
+    "EdgeRecord",
     "InferenceRequest",
     "InferenceResult",
-    "EdgeRecord",
+    "SelectedFrame",
+    "WindowMetadata",
 ]
