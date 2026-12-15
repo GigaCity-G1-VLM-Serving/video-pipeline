@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from gigacity_contracts import InferenceRequest
 from gigacity_edge.experiment import (
     CSV_FIELDS,
     ExperimentConfig,
@@ -20,6 +21,7 @@ from gigacity_edge.experiment import (
     prepare_encoded_frames,
     run_experiment,
 )
+from gigacity_edge.standins.mock_central import mock_result
 
 
 def _make_video(path, *, frames: int = 12, fps: int = 6) -> None:
@@ -421,3 +423,115 @@ output_dir: {tmp_path / "out"}
     with out_csv.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     assert [r["case_id"] for r in rows] == ["c1", "c2"]
+
+
+class _TokenCentralHandler(BaseHTTPRequestHandler):
+    """A stand-in C endpoint that accepts only ``Bearer good-token``."""
+
+    authorizations: ClassVar[list[str | None]] = []
+
+    def log_message(self, *args):
+        return
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        supplied = self.headers.get("Authorization")
+        self.authorizations.append(supplied)
+        if supplied != "Bearer good-token":
+            self.send_response(401)
+            self.end_headers()
+            return
+        request = InferenceRequest.model_validate_json(body)
+        data = mock_result(request, 1, base_ms=0, per_frame_ms=0).model_dump_json()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data.encode())
+
+
+def _central_api_config(tmp_path, url: str, run_name: str) -> ExperimentConfig:
+    video = tmp_path / "c1.avi"
+    _make_video(video, frames=12, fps=6)
+    questions = tmp_path / "questions.json"
+    questions.write_text(
+        json.dumps(
+            [
+                {
+                    "case_id": "case_1",
+                    "video_id": "vid_1",
+                    "video": str(video),
+                    "question": "Did a crash occur?",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return ExperimentConfig.model_validate(
+        {
+            "run_name": run_name,
+            "dataset": {"questions_path": str(questions)},
+            "endpoint": {
+                "mode": "central_api",
+                "base_url": url,
+                "model": "central",
+                "concurrency": 1,
+                "timeout_s": 5,
+            },
+            "arms": [{"name": "uniform-2", "selector": "uniform", "budget": 2}],
+            "output_dir": str(tmp_path / "out"),
+        }
+    )
+
+
+def _single_row(path) -> dict:
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 1
+    return rows[0]
+
+
+@pytest.mark.parametrize(
+    ("env_token", "central_token", "expected_status"),
+    [
+        ("good-token", None, "completed"),  # from endpoint.token_env
+        ("wrong-token", "good-token", "completed"),  # orchestrator override wins
+        ("wrong-token", None, "http_401"),
+        (None, None, "http_401"),  # no header at all
+    ],
+)
+def test_central_api_runs_send_the_infer_token(
+    tmp_path, monkeypatch, env_token, central_token, expected_status
+):
+    if env_token is None:
+        monkeypatch.delenv("CENTRAL_INFER_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("CENTRAL_INFER_TOKEN", env_token)
+    _TokenCentralHandler.authorizations = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TokenCentralHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        config = _central_api_config(tmp_path, url, "token_run")
+        out_csv = run_experiment(config, central_token=central_token)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    row = _single_row(out_csv)
+    assert row["status"] == expected_status
+    assert int(row["json_bytes"]) > int(row["jpeg_bytes"]) > 0
+    if expected_status == "completed":
+        assert row["answer"] in ("yes", "no")
+    # The token never reaches the CSV or the saved config.
+    saved = (tmp_path / "out" / "token_run.config.json").read_text(encoding="utf-8")
+    for secret in ("good-token", "wrong-token"):
+        assert secret not in out_csv.read_text(encoding="utf-8")
+        assert secret not in saved
+    sent = _TokenCentralHandler.authorizations[0]
+    expected_header = (
+        None
+        if env_token is None and central_token is None
+        else f"Bearer {central_token or env_token}"
+    )
+    assert sent == expected_header

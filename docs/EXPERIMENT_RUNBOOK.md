@@ -91,7 +91,8 @@ Every experiment parameter lives in a YAML file (no hardcoded URLs, paths, or se
 | `dataset.labels_path` | Offline label JSON (used only for scoring/reporting) | `data/tad/eval_labels.json` |
 | `endpoint.mode` | `direct_vllm` (`/v1/chat/completions`) or `central_api` (`POST /v1/infer`) | `direct_vllm` |
 | `endpoint.base_url` | Server base URL (RunPod proxy, localhost, or dedicated GPU) | `${POD_URL}` |
-| `endpoint.api_key_env` | Env var name holding the bearer token | `VLLM_API_KEY` |
+| `endpoint.api_key_env` | Env var name holding the vLLM API key (`direct_vllm`) | `VLLM_API_KEY` |
+| `endpoint.token_env` | Env var name holding the bearer token for C's `/v1/infer` (`central_api`); unset or empty sends no `Authorization` header | `CENTRAL_INFER_TOKEN` |
 | `endpoint.model` | Served model alias | `qwen3-vl-30b-a3b` |
 | `endpoint.concurrency` | Parallel HTTP workers (use `6–8` on L40S) | `6` |
 | `preprocessing.max_image_side` | Long-edge pixel cap (rounded to 28 px patches) | `448` |

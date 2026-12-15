@@ -19,19 +19,17 @@ import hashlib
 import json
 import os
 import re
-import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
-from urllib.error import HTTPError, URLError
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from gigacity_contracts import InferenceRequest, SelectedFrame, WindowMetadata
 from gigacity_edge.adaptive import AdaptiveConfig, combine_stage_rows, should_escalate
-from gigacity_edge.client import now_ms, post_request
+from gigacity_edge.client import now_ms
 from gigacity_edge.frames import (
     JPEG_QUALITY,
     MAX_SIDE,
@@ -42,11 +40,10 @@ from gigacity_edge.frames import (
     read_frames_at,
 )
 from gigacity_edge.selectors import get_selector, select_frames
-from gigacity_edge.standins.vllm_shim import (
-    build_chat_request,
-    call_vllm,
-    parse_answer,
-    yes_probability,
+from gigacity_edge.serving_client import (
+    ServingAnswer,
+    ServingClient,
+    make_serving_client,
 )
 from gigacity_edge.yolo_selector import crop_roi
 
@@ -101,7 +98,11 @@ class EndpointConfig(BaseModel):
 
     mode: Literal["direct_vllm", "central_api"] = "direct_vllm"
     base_url: str = Field(min_length=1)
+    # Environment variable with the vLLM API key (direct_vllm).
     api_key_env: str = "VLLM_API_KEY"
+    # Environment variable with the bearer token for C's /v1/infer (central_api).
+    # Unset or empty: no Authorization header is sent.
+    token_env: str = "CENTRAL_INFER_TOKEN"
     model: str = Field(min_length=1)
     prompt_variant: Literal["v1", "v2-context", "v3-careful"] = "v1"
     concurrency: int = Field(default=6, ge=1)
@@ -333,6 +334,17 @@ def _build_request(
     )
 
 
+def _row_status(answer: ServingAnswer) -> str:
+    """CSV status: "completed", "http_<code>", or the failure name (for example
+    "URLError" or C's own "failed")."""
+    if answer.status == "completed":
+        return "completed"
+    error = answer.error or answer.status
+    if error.startswith("HTTP "):
+        return "http_" + error.removeprefix("HTTP ")
+    return error
+
+
 def _infer_one(
     request: InferenceRequest,
     case: dict[str, Any],
@@ -340,9 +352,10 @@ def _infer_one(
     selector_label: str,
     select_ms: int,
     endpoint: EndpointConfig,
-    api_key: str | None,
+    client: ServingClient,
 ) -> dict[str, Any]:
-    row: dict[str, Any] = {
+    answer = client.infer(request)
+    return {
         "case_id": case["case_id"],
         "video_id": case["video_id"],
         "arm": arm_name,
@@ -351,72 +364,37 @@ def _infer_one(
         "frames": len(request.frames),
         "dimensions": f"{request.frames[0].width}x{request.frames[0].height}",
         "jpeg_bytes": request.total_bytes,
-        "json_bytes": 0,
-        "prompt_tokens": "",
-        "round_trip_ms": 0,
+        "json_bytes": answer.request_bytes or 0,
+        "prompt_tokens": _blank_if_none(answer.prompt_tokens),
+        "round_trip_ms": answer.round_trip_ms,
         "select_ms": select_ms,
-        "status": "",
-        "yes_probability": "",
-        "answer": "",
-        "answer_text": "",
+        "status": _row_status(answer),
+        "yes_probability": _blank_if_none(answer.yes_probability),
+        "answer": answer.answer or "",
+        "answer_text": answer.answer_text or "",
         "stage2_escalated": "0",
     }
 
-    if endpoint.mode == "central_api":
-        row["json_bytes"] = len(request.model_dump_json().encode())
-        try:
-            result, rtt = post_request(endpoint.base_url, request, endpoint.timeout_s)
-            row.update(
-                round_trip_ms=rtt,
-                status=result.status,
-                answer=result.answer or "",
-                answer_text=result.answer_text or "",
-                yes_probability=(
-                    result.yes_probability if result.yes_probability is not None else ""
-                ),
-                prompt_tokens=(
-                    result.prompt_tokens if result.prompt_tokens is not None else ""
-                ),
-            )
-        except HTTPError as error:
-            row["status"] = f"http_{error.code}"
-        except (URLError, TimeoutError, OSError, ValueError) as error:
-            row["status"] = type(error).__name__
-        return row
 
-    payload = build_chat_request(
-        request,
-        endpoint.model,
-        variant=endpoint.prompt_variant,
+def _blank_if_none(value: Any) -> Any:
+    return "" if value is None else value
+
+
+def _serving_client(
+    endpoint: EndpointConfig, central_token: str | None = None
+) -> ServingClient:
+    """The client for ``endpoint``; keys and tokens come from the environment."""
+    token = central_token or os.environ.get(endpoint.token_env) or None
+    return make_serving_client(
+        endpoint.mode,
+        base_url=endpoint.base_url,
+        model=endpoint.model,
+        api_key=os.environ.get(endpoint.api_key_env) or None,
+        token=token,
+        prompt_variant=endpoint.prompt_variant,
         logprobs=True,
+        timeout_s=endpoint.timeout_s,
     )
-    row["json_bytes"] = len(json.dumps(payload).encode())
-    started = time.perf_counter()
-    try:
-        response = call_vllm(endpoint.base_url, api_key, payload, endpoint.timeout_s)
-        answer_text = response["choices"][0]["message"]["content"]
-        prob = yes_probability(response)
-        row.update(
-            status="completed",
-            answer=parse_answer(answer_text),
-            answer_text=answer_text,
-            yes_probability=prob if prob is not None else "",
-            prompt_tokens=(response.get("usage") or {}).get("prompt_tokens", ""),
-        )
-    except HTTPError as error:
-        row["status"] = f"http_{error.code}"
-    except (
-        URLError,
-        TimeoutError,
-        OSError,
-        ValueError,
-        KeyError,
-        IndexError,
-        TypeError,
-    ) as error:
-        row["status"] = type(error).__name__
-    row["round_trip_ms"] = round(1000 * (time.perf_counter() - started))
-    return row
 
 
 def run_experiment(
@@ -427,8 +405,13 @@ def run_experiment(
     shard_count: int = 1,
     overwrite: bool = False,
     resume: bool = False,
+    central_token: str | None = None,
 ) -> Path | None:
-    """Execute (or pre-cache frames for) all arms in `config`."""
+    """Execute (or pre-cache frames for) all arms in `config`.
+
+    ``central_token`` overrides the ``endpoint.token_env`` environment variable for
+    C's ``/v1/infer`` bearer token (the experiment orchestrator passes it this way).
+    """
     if not (0 <= shard_index < shard_count):
         raise ValueError("shard_index must satisfy 0 <= shard_index < shard_count")
 
@@ -485,7 +468,7 @@ def run_experiment(
     config.output_dir.mkdir(parents=True, exist_ok=True)
     suffix = f"-shard{shard_index}of{shard_count}" if shard_count > 1 else ""
     out_csv = config.output_dir / f"{config.run_name}{suffix}.csv"
-    api_key = os.environ.get(config.endpoint.api_key_env)
+    client = _serving_client(config.endpoint, central_token)
 
     # Save resolved config metadata (never writing API keys).
     meta_path = config.output_dir / f"{config.run_name}{suffix}.config.json"
@@ -504,7 +487,7 @@ def run_experiment(
                 config.run_name, case, duration_ms, frames, arm.selector
             )
             return _infer_one(
-                req, case, arm.name, arm.selector, select_ms, config.endpoint, api_key
+                req, case, arm.name, arm.selector, select_ms, config.endpoint, client
             )
 
         spec = arm.adaptive
@@ -520,7 +503,7 @@ def run_experiment(
         ]
         req1 = _build_request(config.run_name, case, dur1, frames1, arm.selector)
         r1 = _infer_one(
-            req1, case, arm.name, arm.selector, sel1, config.endpoint, api_key
+            req1, case, arm.name, arm.selector, sel1, config.endpoint, client
         )
         raw_p = r1.get("yes_probability")
         prob = float(raw_p) if raw_p not in (None, "") else None
@@ -532,7 +515,7 @@ def run_experiment(
             ]
             req2 = _build_request(config.run_name, case, dur2, frames2, arm.selector)
             r2 = _infer_one(
-                req2, case, arm.name, arm.selector, sel2, config.endpoint, api_key
+                req2, case, arm.name, arm.selector, sel2, config.endpoint, client
             )
         combined = combine_stage_rows(r1, r2, arm=arm.name)
         combined["selector"] = arm.selector
