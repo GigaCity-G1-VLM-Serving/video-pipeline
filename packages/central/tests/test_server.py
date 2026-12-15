@@ -312,3 +312,67 @@ def test_vllm_model_root_unreachable_is_none():
         vllm_model_root(f"http://127.0.0.1:{port}", "s", api_key=None, timeout=1)
         is None
     )
+
+
+def _post_status(url: str, path: str, token: str | None, body: bytes) -> int:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with urlopen(Request(url + path, data=body, headers=headers), timeout=5) as r:
+            return r.status
+    except HTTPError as error:
+        return error.code
+
+
+def _get_status(url: str, path: str, token: str | None) -> int:
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        with urlopen(Request(url + path, headers=headers), timeout=5) as response:
+            return response.status
+    except HTTPError as error:
+        return error.code
+
+
+def test_infer_token_guards_v1_infer_and_is_separate_from_admin():
+    calls = []
+
+    def backend(request):
+        calls.append(request.window.window_id)
+        return "Yes"
+
+    server = build_server(
+        backend,
+        model_id="test-backend",
+        is_synthetic=True,
+        port=0,
+        admin_token="admin-secret",
+        infer_token="infer-secret",
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    body = EXAMPLE.read_bytes()
+    try:
+        assert _post_status(url, "/v1/infer", None, body) == 401
+        assert _post_status(url, "/v1/infer", "wrong", body) == 401
+        assert _post_status(url, "/v1/infer", "admin-secret", body) == 401
+        assert calls == []  # rejected requests never reach the backend
+
+        request = InferenceRequest.model_validate_json(body)
+        result, _ = post_request(url, request, timeout=5, token="infer-secret")
+        assert result.status == "completed"
+        assert calls == [request.window.window_id]
+
+        # The infer token does not open the collection endpoints.
+        assert _get_status(url, "/v1/server-info", "infer-secret") == 401
+        assert _get_status(url, "/v1/server-info", "admin-secret") == 200
+        assert _get_status(url, "/health", None) == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_infer_is_open_when_no_infer_token_is_set(start_server):
+    request = InferenceRequest.model_validate_json(EXAMPLE.read_bytes())
+    result, _ = post_request(start_server(lambda _r: "Yes"), request, timeout=2)
+    assert result.status == "completed"

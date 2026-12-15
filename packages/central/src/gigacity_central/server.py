@@ -5,6 +5,9 @@ Endpoints:
 - ``GET /health``: the C process is up.
 - ``GET /ready``: C can serve; with a vLLM backend this also checks vLLM's /health.
 - ``POST /v1/infer``: the shared ``InferenceRequest`` -> ``InferenceResult`` call.
+  When ``CENTRAL_INFER_TOKEN`` is set it needs ``Authorization: Bearer <token>``;
+  without it the call returns 401. On RunPod the API is reachable through a public
+  proxy URL, so set the token there.
 
 Collection endpoints for the experiment orchestrator (``gigacity_evaluation``).
 When ``CENTRAL_ADMIN_TOKEN`` is set they need ``Authorization: Bearer <token>``:
@@ -49,6 +52,7 @@ from gigacity_contracts import InferenceRequest, InferenceResult
 
 JPEG_DATA_URI = "data:image/jpeg;base64,"
 ADMIN_TOKEN_ENV = "CENTRAL_ADMIN_TOKEN"
+INFER_TOKEN_ENV = "CENTRAL_INFER_TOKEN"
 ADMIN_PATHS = ("/v1/records", "/v1/server-info", "/v1/telemetry", "/v1/engine-metrics")
 
 
@@ -135,8 +139,13 @@ def build_server(
     ready_check: Callable[[], bool] | None = None,
     admin_token: str | None = None,
     log_files: dict[str, Path] | None = None,
+    infer_token: str | None = None,
 ) -> ThreadingHTTPServer:
-    """Serve the shared contract using an injected inference backend."""
+    """Serve the shared contract using an injected inference backend.
+
+    ``admin_token`` protects the collection endpoints and ``infer_token`` protects
+    ``POST /v1/infer``. Either one left unset leaves its endpoints open.
+    """
     log = ResultsLog(results_log) if results_log is not None else None
 
     class Handler(BaseHTTPRequestHandler):
@@ -154,11 +163,11 @@ def build_server(
         def send_json(self, status: int, data: dict) -> None:
             self.send_body(status, json.dumps(data).encode(), "application/json")
 
-        def authorized(self) -> bool:
-            if not admin_token:
+        def authorized(self, token: str | None = admin_token) -> bool:
+            if not token:
                 return True
             supplied = self.headers.get("Authorization", "")
-            return hmac.compare_digest(supplied, f"Bearer {admin_token}")
+            return hmac.compare_digest(supplied, f"Bearer {token}")
 
         def do_GET(self) -> None:
             url = urlsplit(self.path)
@@ -219,6 +228,9 @@ def build_server(
         def do_POST(self) -> None:
             if self.path != "/v1/infer":
                 self.send_error(404)
+                return
+            if not self.authorized(infer_token):
+                self.send_json(401, {"error": "unauthorized"})
                 return
 
             received_ms = time.time_ns() // 1_000_000
@@ -366,6 +378,7 @@ def main() -> None:
         engine_metrics_url=engine_metrics_url,
         ready_check=ready_check,
         admin_token=os.environ.get(ADMIN_TOKEN_ENV) or None,
+        infer_token=os.environ.get(INFER_TOKEN_ENV) or None,
     ) as server:
         print(
             f"C endpoint for {model_id} at http://{args.host}:{server.server_port}",

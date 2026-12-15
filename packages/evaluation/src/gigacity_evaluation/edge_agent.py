@@ -173,7 +173,11 @@ def run_job(job: Job, *, kind: str) -> None:
             with job.lock:
                 job.arms.append(entry)
             try:
-                csv_path = run_experiment(config, overwrite=True)
+                csv_path = run_experiment(
+                    config,
+                    overwrite=True,
+                    central_token=payload.get("central_token") or None,
+                )
             except Exception as error:
                 entry.update(status="failed", error=f"{type(error).__name__}: {error}")
                 raise

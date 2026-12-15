@@ -59,7 +59,9 @@ serving overrides (`gigacity_central.serving_flags`, also used by
 Collection endpoints, for the orchestrator (bearer `CENTRAL_ADMIN_TOKEN` when set):
 `/v1/records?run_id_prefix=...` (results logged with `--results-log`),
 `/v1/server-info`, `/v1/telemetry`, `/v1/engine-metrics`, and
-`/v1/logs/{vllm,launcher}`. `/v1/infer` itself has no auth yet.
+`/v1/logs/{vllm,launcher}`. `POST /v1/infer` needs bearer `CENTRAL_INFER_TOKEN`
+when that is set (a separate token, so the edge cannot read the collection
+endpoints); the edge sends it from `endpoint.token_env`.
 
 A/B still sends requests to C at `http://127.0.0.1:8200/v1/infer`. The example
 request has placeholder image bytes. Use the edge runner to send real JPEGs

@@ -109,6 +109,8 @@ class CentralEndpoint:
     signature: str
     pod_id: str | None = None
     stop: Callable[[], None] | None = None
+    # Bearer token for POST /v1/infer; the edge sends it with every request.
+    infer_token: str | None = None
 
 
 @dataclass
@@ -237,7 +239,12 @@ def launch_spec(resolved: Resolved, *, run_label: str, git_commit: str) -> Launc
 
 
 def central_pod_plan(
-    resolved: Resolved, *, run_label: str, git_commit: str, admin_token: str
+    resolved: Resolved,
+    *,
+    run_label: str,
+    git_commit: str,
+    admin_token: str,
+    infer_token: str,
 ) -> dict[str, Any]:
     infra = resolved.central_infra
     assert infra is not None and resolved.image
@@ -259,6 +266,7 @@ def central_pod_plan(
                 launch_spec_b64=encode_spec(spec),
                 git_commit=git_commit,
                 admin_token=admin_token,
+                infer_token=infer_token,
             ),
             script=central_start_script(infra),
             ports=ports,
@@ -354,6 +362,7 @@ class Session:
                 vllm_url=nodes.vllm_url,
                 admin_token=_env_token("CENTRAL_ADMIN_TOKEN"),
                 signature=signature,
+                infer_token=_env_token("CENTRAL_INFER_TOKEN"),
             )
         else:
             self.central = self._runpod_central(resolved, signature)
@@ -365,6 +374,7 @@ class Session:
         state = self.state_dir / "central-local"
         state.mkdir(parents=True, exist_ok=True)
         token = secrets.token_urlsafe(16)
+        infer_token = secrets.token_urlsafe(16)
         info = {
             "phase": "ready",
             "backend": "mock",
@@ -382,6 +392,7 @@ class Session:
             results_log=state / f"results-{signature}.jsonl",
             server_info=lambda: info,
             admin_token=token,
+            infer_token=infer_token,
         )
         stop = _serve(server)
         url = f"http://127.0.0.1:{server.server_port}"
@@ -393,6 +404,7 @@ class Session:
             admin_token=token,
             signature=signature,
             stop=stop,
+            infer_token=infer_token,
         )
 
     def _create_pod(
@@ -445,11 +457,13 @@ class Session:
         infra = resolved.central_infra
         assert infra is not None
         token = secrets.token_urlsafe(24)
+        infer_token = secrets.token_urlsafe(24)
         plan = central_pod_plan(
             resolved,
             run_label=self.label,
             git_commit=self.git_commit or "",
             admin_token=token,
+            infer_token=infer_token,
         )
         pod = self._create_pod(plan, resolved.gpu_types, "gpu")
         endpoint = CentralEndpoint(
@@ -461,6 +475,7 @@ class Session:
             admin_token=token,
             signature=signature,
             pod_id=pod["id"],
+            infer_token=infer_token,
         )
         self.central = endpoint  # tracked for teardown even if waiting fails
         deadline = self.clock() + infra.readiness.startup_timeout_s
