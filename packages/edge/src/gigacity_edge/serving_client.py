@@ -8,27 +8,24 @@ endpoint. Two implementations exist:
   to a vLLM OpenAI-compatible server, bypassing C. Use it for A/B experiments only.
 
 Both return the same ``ServingAnswer``, so callers do not branch on the endpoint.
-Fields an endpoint does not report (for example ``yes_probability`` from C's current
-server) are ``None``. Create a client from config with ``make_serving_client``.
+Fields an endpoint does not report are ``None``. Create a client from config with
+``make_serving_client``. Keys and tokens never appear in a client's ``repr`` or in
+``ServingAnswer.error``.
 """
 
 import json
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from gigacity_contracts import InferenceRequest
-from gigacity_edge.client import post_request
+from gigacity_edge.client import USER_AGENT, send_request
 from gigacity_edge.prompting import build_chat_request, parse_answer, yes_probability
 
 ServingMode = Literal["central_api", "direct_vllm"]
 AnswerStatus = Literal["completed", "rejected", "failed", "late"]
-
-# RunPod's proxy sits behind Cloudflare, which rejects urllib's default User-Agent
-# with HTTP 403 (error 1010).
-USER_AGENT = "gigacity-edge/0.1"
 
 
 @dataclass(frozen=True)
@@ -45,6 +42,8 @@ class ServingAnswer:
     model_id: str | None
     mode: ServingMode
     error: str | None = None
+    # Size of the HTTP request body sent to the endpoint, in bytes.
+    request_bytes: int | None = None
 
 
 class ServingClient(Protocol):
@@ -72,14 +71,39 @@ def call_vllm(url: str, api_key: str | None, payload: dict, timeout_s: float) ->
 
 @dataclass(frozen=True)
 class CentralApiClient:
-    """C's ``POST /v1/infer`` endpoint (the shared B -> C contract)."""
+    """C's ``POST /v1/infer`` endpoint (the shared B -> C contract).
+
+    ``token``, when set, is sent as ``Authorization: Bearer <token>``.
+    """
 
     base_url: str
     timeout_s: float = 120.0
+    token: str | None = field(default=None, repr=False)
     mode: ServingMode = "central_api"
 
     def infer(self, request: InferenceRequest) -> ServingAnswer:
-        result, round_trip_ms = post_request(self.base_url, request, self.timeout_s)
+        body = request.model_dump_json().encode("utf-8")
+        started = time.perf_counter()
+        try:
+            result, round_trip_ms = send_request(
+                self.base_url, body, self.timeout_s, token=self.token
+            )
+        except (OSError, ValueError) as error:
+            # OSError covers URLError, HTTPError, timeouts, and dropped connections;
+            # ValueError covers a reply that is not an InferenceResult.
+            return ServingAnswer(
+                status="failed",
+                answer=None,
+                answer_text=None,
+                yes_probability=None,
+                prompt_tokens=None,
+                completion_tokens=None,
+                round_trip_ms=_elapsed_ms(started),
+                model_id=None,
+                mode=self.mode,
+                error=_describe(error),
+                request_bytes=len(body),
+            )
         return ServingAnswer(
             status=result.status,
             answer=result.answer,
@@ -91,6 +115,7 @@ class CentralApiClient:
             model_id=result.model_id,
             mode=self.mode,
             error=None if result.status == "completed" else result.status,
+            request_bytes=len(body),
         )
 
 
@@ -100,7 +125,7 @@ class DirectVllmClient:
 
     base_url: str
     model: str
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
     prompt_variant: str = "v1"
     logprobs: bool = True
     timeout_s: float = 120.0
@@ -111,6 +136,7 @@ class DirectVllmClient:
         payload = build_chat_request(
             request, self.model, self.prompt_variant, self.logprobs
         )
+        request_bytes = len(json.dumps(payload).encode())
         started = time.perf_counter()
         try:
             response = call_vllm(self.base_url, self.api_key, payload, self.timeout_s)
@@ -128,6 +154,7 @@ class DirectVllmClient:
                 model_id=self.model_id or self.model,
                 mode=self.mode,
                 error=_describe(error),
+                request_bytes=request_bytes,
             )
         usage = response.get("usage") or {}
         return ServingAnswer(
@@ -140,6 +167,7 @@ class DirectVllmClient:
             round_trip_ms=_elapsed_ms(started),
             model_id=self.model_id or self.model,
             mode=self.mode,
+            request_bytes=request_bytes,
         )
 
 
@@ -153,10 +181,15 @@ def make_serving_client(
     logprobs: bool = True,
     timeout_s: float = 120.0,
     model_id: str | None = None,
+    token: str | None = None,
 ) -> ServingClient:
-    """Build the client for an endpoint mode, as named in an experiment config."""
+    """Build the client for an endpoint mode, as named in an experiment config.
+
+    ``api_key`` is the vLLM key (``direct_vllm``); ``token`` is the bearer token for
+    C's ``/v1/infer`` (``central_api``). Each mode ignores the other.
+    """
     if mode == "central_api":
-        return CentralApiClient(base_url=base_url, timeout_s=timeout_s)
+        return CentralApiClient(base_url=base_url, timeout_s=timeout_s, token=token)
     if mode == "direct_vllm":
         if not model:
             raise ValueError("direct_vllm needs the served model name")
