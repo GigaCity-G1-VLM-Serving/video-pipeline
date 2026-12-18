@@ -11,6 +11,7 @@ REST v2 accepts one GPU type per pod, so ``create_pod`` tries the profile's
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -23,7 +24,9 @@ from gigacity_edge.model_profiles import ModelProfile
 
 API_ROOT = "https://api.runpod.io/v2"
 USER_AGENT = "gigacity-edge/0.1"
-TEMPLATE_PREFIX = "gigacity-"
+RESOURCE_PREFIX = "gigacity-g1"
+TEMPLATE_PREFIX = f"{RESOURCE_PREFIX}-"
+USER_ENV = "GIGACITY_USER"
 FAILED_STATES = {"ERROR", "TERMINATED", "EXITED"}
 
 Opener = Callable[..., Any]
@@ -133,8 +136,49 @@ class RunPodClient:
         return {gpu["id"]: gpu.get("availability", "") for gpu in page.get("gpus", [])}
 
 
+def load_user_id(env_file: Path = Path(".env")) -> str | None:
+    """Read optional GIGACITY_USER from the environment or .env and sanitize it."""
+    raw = os.environ.get(USER_ENV)
+    if raw is None and env_file.is_file():
+        for line_raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = line_raw.strip().removeprefix("export ").strip()
+            if line.startswith(f"{USER_ENV}="):
+                raw = line.split("=", 1)[1].strip().strip("\"'")
+                break
+    if not raw:
+        return None
+    cleaned = re.sub(r"[^a-z0-9-]+", "-", raw.strip().lower()).strip("-")
+    return cleaned or None
+
+
+def resource_name(
+    suffix: str,
+    *,
+    shared: bool = False,
+    user: str | None = None,
+    max_len: int | None = None,
+) -> str:
+    """Build a RunPod resource name ``gigacity-g1[-<user>]-<suffix>``.
+
+    Shared resources (templates, common volumes) omit the user identifier.
+    Per-user resources include ``user`` (or ``GIGACITY_USER`` from env / ``.env``)
+    when set, falling back to ``gigacity-g1-<suffix>``.
+    """
+    owner = None if shared else (user if user is not None else load_user_id())
+    parts = [RESOURCE_PREFIX]
+    if owner:
+        clean_owner = re.sub(r"[^a-z0-9-]+", "-", owner.strip().lower()).strip("-")
+        if clean_owner:
+            parts.append(clean_owner)
+    clean_suffix = suffix.lstrip("-")
+    if clean_suffix:
+        parts.append(clean_suffix)
+    name = "-".join(parts)
+    return name[:max_len] if max_len is not None else name
+
+
 def template_name(profile: ModelProfile) -> str:
-    return f"{TEMPLATE_PREFIX}{profile.name}"
+    return resource_name(profile.name, shared=True)
 
 
 def container_spec(profile: ModelProfile) -> dict:

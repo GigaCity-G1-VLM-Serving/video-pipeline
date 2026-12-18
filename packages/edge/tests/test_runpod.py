@@ -14,8 +14,10 @@ from gigacity_edge.runpod import (
     RunPodError,
     create_pod,
     gpu_order,
+    load_user_id,
     pod_body,
     proxy_url,
+    resource_name,
     sync_template,
     template_body,
     wait_ready,
@@ -80,7 +82,7 @@ def test_bodies_use_v2_fields_only():
     template = template_body(profile())
     assert not V1_FIELDS & (set(pod) | set(template))
     assert pod["gpu"] == {"id": "NVIDIA L40S", "count": 1}
-    assert template["name"] == "gigacity-test-model"
+    assert template["name"] == "gigacity-g1-test-model"
     assert pod["cmd"] == template["cmd"]
     from_template = pod_body(profile(), "p", "NVIDIA L40S", template_id="t1")
     assert from_template["templateId"] == "t1" and "image" not in from_template
@@ -146,7 +148,7 @@ def test_disabled_profiles_cannot_start_pods():
 
 @pytest.mark.parametrize("existing", [True, False])
 def test_sync_updates_or_creates_the_template(existing):
-    templates = [{"id": "t1", "name": "gigacity-test-model"}] if existing else []
+    templates = [{"id": "t1", "name": "gigacity-g1-test-model"}] if existing else []
     client, fake = client_for(
         {
             ("GET", "/templates"): {"templates": templates, "pagination": {}},
@@ -229,3 +231,42 @@ def test_cli_list_and_down_use_the_client(capsys):
     assert "p1" in capsys.readouterr().out
     assert cli.run(cli.build_parser().parse_args(["down", "p1"]), client) == 0
     assert fake.calls[-1][:2] == ("DELETE", "/pods/p1")
+
+
+def test_resource_name_uses_gigacity_g1_and_optional_user(monkeypatch, tmp_path):
+    monkeypatch.delenv("GIGACITY_USER", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert resource_name("qwen") == "gigacity-g1-qwen"
+    assert resource_name("qwen", shared=True) == "gigacity-g1-qwen"
+
+    monkeypatch.setenv("GIGACITY_USER", "AC_3354 ")
+    assert load_user_id() == "ac-3354"
+    assert resource_name("central-r1") == "gigacity-g1-ac-3354-central-r1"
+    assert resource_name("qwen", shared=True) == "gigacity-g1-qwen"
+    assert len(resource_name("x" * 80, max_len=60)) == 60
+
+    monkeypatch.delenv("GIGACITY_USER", raising=False)
+    (tmp_path / ".env").write_text('export GIGACITY_USER="ac3354"\n', encoding="utf-8")
+    assert load_user_id(tmp_path / ".env") == "ac3354"
+    assert resource_name("pod") == "gigacity-g1-ac3354-pod"
+
+
+def test_cli_list_mine_filters_by_user_prefix(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIGACITY_USER", "ac3354")
+    cli = load_cli()
+    client, _ = client_for(
+        {
+            ("GET", "/pods"): {
+                "pods": [
+                    {"id": "p1", "name": "gigacity-g1-ac3354-central-1"},
+                    {"id": "p2", "name": "gigacity-g1-other-central-1"},
+                ],
+                "pagination": {},
+            }
+        }
+    )
+    args = cli.build_parser().parse_args(["list", "--mine"])
+    assert cli.run(args, client) == 0
+    out = capsys.readouterr().out
+    assert "p1" in out and "p2" not in out

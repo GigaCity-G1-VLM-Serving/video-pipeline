@@ -22,6 +22,7 @@ from gigacity_edge.runpod import (
     RunPodError,
     create_pod,
     pod_body,
+    resource_name,
     sync_template,
     template_body,
     wait_ready,
@@ -42,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_list = sub.add_parser("list", help="List pods (all pages)")
     p_list.add_argument("--filter", default="", help="Substring filter on pod name")
+    p_list.add_argument(
+        "--mine",
+        action="store_true",
+        help="Filter to gigacity-g1[-<GIGACITY_USER>]- pods",
+    )
     for name in ("status", "stop"):
         sub.add_parser(name).add_argument("pod_id")
     for name in ("down", "terminate"):
@@ -51,14 +57,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_render.add_argument("--profile", required=True)
     p_render.add_argument("--kind", choices=("pod", "template"), default="pod")
     p_render.add_argument("--gpu", help="GPU type id (default: first in profile)")
-    p_render.add_argument("--name", default="gigacity-pod")
+    p_render.add_argument(
+        "--name",
+        default=None,
+        help="Pod name (default: gigacity-g1[-<GIGACITY_USER>]-<profile>)",
+    )
 
     p_sync = sub.add_parser("sync", help="Create or update the profile's template")
     p_sync.add_argument("--profile", required=True)
 
     p_up = sub.add_parser("up", help="Start a pod and wait for vLLM /health")
     p_up.add_argument("--profile", required=True)
-    p_up.add_argument("--name", help="Pod name (default: gigacity-<profile>)")
+    p_up.add_argument(
+        "--name",
+        help="Pod name (default: gigacity-g1[-<GIGACITY_USER>]-<profile>)",
+    )
     p_up.add_argument("--template-id", help="Start from this template id")
     p_up.add_argument("--no-wait", action="store_true")
     p_up.add_argument("--timeout", type=float, help="Seconds to wait for /health")
@@ -76,12 +89,14 @@ def run(args: argparse.Namespace, client: RunPodClient) -> int:
         if args.kind == "template":
             body = template_body(profile)
         else:
-            body = pod_body(profile, args.name, args.gpu or profile.gpu_types[0])
+            pod_name = args.name or resource_name(profile.name)
+            body = pod_body(profile, pod_name, args.gpu or profile.gpu_types[0])
         print(json.dumps(body, indent=2))
         return 0
     if args.command == "list":
+        needle = args.filter or (f"{resource_name('')}-" if args.mine else "")
         for pod in client.list_pods():
-            if args.filter in str(pod.get("name", "")):
+            if needle in str(pod.get("name", "")):
                 _print_pod(pod)
         return 0
     if args.command == "status":
@@ -104,7 +119,7 @@ def run(args: argparse.Namespace, client: RunPodClient) -> int:
     if args.command in ("up", "wait"):
         profile = load_profile(args.profile)
         if args.command == "up":
-            name = args.name or f"gigacity-{profile.name}"
+            name = args.name or resource_name(profile.name)
             pod = create_pod(client, profile, name, args.template_id)
             pod_id = pod["id"]
             gpu = (pod.get("gpu") or {}).get("id")

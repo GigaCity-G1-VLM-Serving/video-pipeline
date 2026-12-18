@@ -31,7 +31,13 @@ from urllib.request import Request, urlopen
 from gigacity_central.backends import synthetic_backend
 from gigacity_central.launch import LaunchSpec, encode_spec, package_versions
 from gigacity_central.server import build_server
-from gigacity_edge.runpod import FAILED_STATES, RunPodClient, RunPodError, proxy_url
+from gigacity_edge.runpod import (
+    FAILED_STATES,
+    RunPodClient,
+    RunPodError,
+    proxy_url,
+    resource_name,
+)
 from gigacity_evaluation.edge_agent import build_agent
 from gigacity_evaluation.infrastructure import (
     CpuCompute,
@@ -259,7 +265,7 @@ def central_pod_plan(
         "launch_spec": json.loads(spec.model_dump_json()),
         "body": pod_body(
             infra,
-            name=f"gigacity-central-{run_label}"[:60],
+            name=resource_name(f"central-{run_label}", max_len=60),
             image=resolved.image,
             env=central_env(
                 infra,
@@ -287,7 +293,7 @@ def edge_pod_plan(
         "cpu_candidates": infra.compute.cpu_flavor_ids,
         "body": pod_body(
             infra,
-            name=f"gigacity-edge-{run_label}"[:60],
+            name=resource_name(f"edge-{run_label}", max_len=60),
             image=infra.image,
             env=edge_env(infra, git_commit=git_commit, agent_token=agent_token),
             script=edge_start_script(infra),

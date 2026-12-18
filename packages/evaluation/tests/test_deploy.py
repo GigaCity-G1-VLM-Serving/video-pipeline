@@ -268,3 +268,27 @@ def test_no_placement_is_an_error_with_nothing_tracked(tmp_path, central_http):
         s.ensure_central(runpod_resolved())
     s.close()
     assert fake.created == [] and resources(tmp_path) == []
+
+
+def test_pod_names_use_gigacity_g1_and_user_id(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GIGACITY_USER", raising=False)
+    resolved = runpod_resolved()
+    c_no_user = deploy.central_pod_plan(
+        resolved, run_label="r1", git_commit="abc", admin_token="a", infer_token="i"
+    )
+    e_no_user = deploy.edge_pod_plan(
+        resolved, run_label="r1", git_commit="abc", agent_token="g"
+    )
+    assert c_no_user["body"]["name"] == "gigacity-g1-central-r1"
+    assert e_no_user["body"]["name"] == "gigacity-g1-edge-r1"
+
+    monkeypatch.setenv("GIGACITY_USER", "ac3354")
+    c_user = deploy.central_pod_plan(
+        resolved, run_label="r1", git_commit="abc", admin_token="a", infer_token="i"
+    )
+    e_user = deploy.edge_pod_plan(
+        resolved, run_label="r1", git_commit="abc", agent_token="g"
+    )
+    assert c_user["body"]["name"] == "gigacity-g1-ac3354-central-r1"
+    assert e_user["body"]["name"] == "gigacity-g1-ac3354-edge-r1"
