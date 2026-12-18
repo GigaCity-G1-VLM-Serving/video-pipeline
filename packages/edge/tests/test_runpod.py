@@ -14,6 +14,7 @@ from gigacity_edge.runpod import (
     RunPodError,
     create_pod,
     gpu_order,
+    load_api_key,
     load_user_id,
     pod_body,
     proxy_url,
@@ -246,8 +247,13 @@ def test_resource_name_uses_gigacity_g1_and_optional_user(monkeypatch, tmp_path)
     assert len(resource_name("x" * 80, max_len=60)) == 60
 
     monkeypatch.delenv("GIGACITY_USER", raising=False)
-    (tmp_path / ".env").write_text('export GIGACITY_USER="ac3354"\n', encoding="utf-8")
+    monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
+    (tmp_path / ".env").write_text(
+        '# RunPod settings\nexport GIGACITY_USER="ac3354"\nRUNPOD_API_KEY="rp-test-key" # inline\n',
+        encoding="utf-8",
+    )
     assert load_user_id(tmp_path / ".env") == "ac3354"
+    assert load_api_key(tmp_path / ".env") == "rp-test-key"
     assert resource_name("pod") == "gigacity-g1-ac3354-pod"
 
 

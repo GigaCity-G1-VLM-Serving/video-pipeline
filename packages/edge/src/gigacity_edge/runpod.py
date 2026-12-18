@@ -20,6 +20,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values
+
 from gigacity_edge.model_profiles import ModelProfile
 
 API_ROOT = "https://api.runpod.io/v2"
@@ -40,15 +42,21 @@ class RunPodError(RuntimeError):
         self.status = status
 
 
+def _env_value(name: str, env_file: Path = Path(".env")) -> str | None:
+    """Read an env var from ``os.environ`` first, falling back to ``env_file``."""
+    if value := os.environ.get(name):
+        return value.strip() or None
+    if env_file.is_file():
+        value = dotenv_values(env_file).get(name)
+        if value:
+            return value.strip() or None
+    return None
+
+
 def load_api_key(env_file: Path = Path(".env")) -> str:
     """Read RUNPOD_API_KEY from the environment or a .env file."""
-    if key := os.environ.get("RUNPOD_API_KEY"):
-        return key.strip()
-    if env_file.is_file():
-        for raw in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw.strip().removeprefix("export ").strip()
-            if line.startswith("RUNPOD_API_KEY="):
-                return line.split("=", 1)[1].strip().strip("\"'")
+    if key := _env_value("RUNPOD_API_KEY", env_file):
+        return key
     raise RunPodError("RUNPOD_API_KEY not found in the environment or .env")
 
 
@@ -138,16 +146,10 @@ class RunPodClient:
 
 def load_user_id(env_file: Path = Path(".env")) -> str | None:
     """Read optional GIGACITY_USER from the environment or .env and sanitize it."""
-    raw = os.environ.get(USER_ENV)
-    if raw is None and env_file.is_file():
-        for line_raw in env_file.read_text(encoding="utf-8").splitlines():
-            line = line_raw.strip().removeprefix("export ").strip()
-            if line.startswith(f"{USER_ENV}="):
-                raw = line.split("=", 1)[1].strip().strip("\"'")
-                break
+    raw = _env_value(USER_ENV, env_file)
     if not raw:
         return None
-    cleaned = re.sub(r"[^a-z0-9-]+", "-", raw.strip().lower()).strip("-")
+    cleaned = re.sub(r"[^a-z0-9-]+", "-", raw.lower()).strip("-")
     return cleaned or None
 
 

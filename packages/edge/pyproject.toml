@@ -8,6 +8,7 @@ dependencies = [
     "gigacity-contracts",
     "numpy>=2.5.4",
     "opencv-python-headless>=5.0.0.93",
+    "python-dotenv>=1.0",
     "pyyaml>=6.0.2",
 ]
 
