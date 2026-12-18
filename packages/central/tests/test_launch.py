@@ -240,6 +240,7 @@ def test_spec_round_trips_through_the_environment_encoding(tmp_path):
 
 def test_launcher_serves_through_a_real_engine_process(tmp_path, monkeypatch):
     monkeypatch.setenv("CENTRAL_ADMIN_TOKEN", "admin-secret")
+    monkeypatch.setenv("CENTRAL_INFER_TOKEN", "infer-secret")
     script = tmp_path / "fake_vllm.py"
     script.write_text(FAKE_VLLM)
     vllm_port = free_port()
@@ -252,7 +253,9 @@ def test_launcher_serves_through_a_real_engine_process(tmp_path, monkeypatch):
     try:
         wait_for(lambda: get(base + "/ready")[0] == 200)
         request = InferenceRequest.model_validate_json(EXAMPLE.read_bytes())
-        result, _ = post_request(base, request, timeout=5)
+        unauthorized, _ = post_request(base, request, timeout=5)
+        assert unauthorized.status == "failed"  # 401 without the infer token
+        result, _ = post_request(base, request, timeout=5, token="infer-secret")
         assert result.status == "completed"
         assert result.answer == "yes"
         assert result.model_id == "Org/Model-FP8"

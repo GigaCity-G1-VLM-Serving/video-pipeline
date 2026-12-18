@@ -269,6 +269,7 @@ def central_env(
     launch_spec_b64: str,
     git_commit: str,
     admin_token: str,
+    infer_token: str,
 ) -> dict[str, str]:
     """Environment for the central pod. Secrets are RunPod secret references."""
     return {
@@ -278,6 +279,7 @@ def central_env(
         "GIGACITY_STATE_DIR": profile.storage.state_dir,
         "HF_HOME": profile.storage.model_cache_dir or "/root/.cache/huggingface",
         "CENTRAL_ADMIN_TOKEN": admin_token,
+        "CENTRAL_INFER_TOKEN": infer_token,
         **_secret_env(profile.secrets.vllm_api_key, "VLLM_API_KEY"),
         **_secret_env(profile.secrets.hf_token, "HF_TOKEN"),
     }
@@ -297,6 +299,7 @@ def edge_env(profile: InfraProfile, *, git_commit: str, agent_token: str) -> dic
 # Environment variables whose values never go into metadata or logs.
 SENSITIVE_ENV = (
     "CENTRAL_ADMIN_TOKEN",
+    "CENTRAL_INFER_TOKEN",
     "EDGE_AGENT_TOKEN",
     "VLLM_API_KEY",
     "HF_TOKEN",

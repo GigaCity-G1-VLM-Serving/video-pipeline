@@ -300,6 +300,7 @@ class Launcher:
             ready_check=self.ready,
             admin_token=os.environ.get("CENTRAL_ADMIN_TOKEN") or None,
             log_files={"vllm": self.vllm_log, "launcher": self.launcher_log},
+            infer_token=os.environ.get("CENTRAL_INFER_TOKEN") or None,
         )
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.log(f"C API on {self.spec.central_host}:{self.server.server_port}")

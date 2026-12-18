@@ -101,7 +101,7 @@ configuration (nothing was created), 3 teardown incomplete (run `cleanup`).
 | Mode | Central | Edge | Needs |
 |---|---|---|---|
 | `local_mock` | C server thread, synthetic backend | agent thread here | nothing |
-| `existing` | `infrastructure.central.url` (or `vllm_url` for `direct_vllm`) | agent here, or `infrastructure.edge.url` | running endpoints; `CENTRAL_ADMIN_TOKEN` / `EDGE_AGENT_TOKEN` if they use tokens |
+| `existing` | `infrastructure.central.url` (or `vllm_url` for `direct_vllm`) | agent here, or `infrastructure.edge.url` | running endpoints; `CENTRAL_ADMIN_TOKEN` / `CENTRAL_INFER_TOKEN` / `EDGE_AGENT_TOKEN` if they use tokens |
 | `runpod` | GPU pod: vLLM + C | CPU pod: agent | `RUNPOD_API_KEY`, pushed clean commit, dataset volume |
 
 `central.endpoint_mode: direct_vllm` skips C and calls vLLM directly with A/B's
@@ -241,10 +241,13 @@ IDs are unique across arms.
   machine. The vLLM API key, Hugging Face token, and a GitHub token for a private
   repository are RunPod secret references (`{{ RUNPOD_SECRET_name }}`) set in the
   infrastructure profile.
-- Each session makes random admin and agent tokens. C's collection endpoints and
-  every agent endpoint except `/health` need them. `/v1/infer` is still open: A/B's
-  edge client does not send an auth header yet (see Review needed). Stop pods as
-  soon as a run ends; teardown does that automatically.
+- Each session makes random admin, infer, and agent tokens. C's collection
+  endpoints need the admin token, `POST /v1/infer` needs the infer token
+  (`CENTRAL_INFER_TOKEN`), and every agent endpoint except `/health` needs the
+  agent token. The orchestrator gives the infer token to the edge agent with each
+  job, and the edge sends it as `Authorization: Bearer <token>`; it is never
+  written to disk. The infer token does not open the collection endpoints. Stop
+  pods as soon as a run ends; teardown does that automatically.
 - Saved metadata, pod bodies in `--dry-run`, and logs redact these tokens.
 
 ## Edge environment
@@ -300,8 +303,9 @@ model ID, prompt tokens and Yes probability in `inference_results.jsonl`, a
 - **A/B:** this calls `gigacity_edge.experiment.run_experiment` once per arm
   through the edge agent instead of replacing it. #13 (orchestrator in
   `experiment.py`) should decide whether to call this orchestrator or keep its own
-  `runpod:` block; the two should not both own pods. Also: an auth header in
-  `client.post_request`, and encode time / `EdgeRecord` output in the runner.
+  `runpod:` block; the two should not both own pods. Agreed on #24: this
+  orchestrator owns pods. Also: encode time / `EdgeRecord` output in the runner.
+  (The `/v1/infer` bearer token is done.)
 - **C/D:** C's server gained collection endpoints, a results log, `/ready`, and
   optional bearer auth; the launcher is new.
 - **Contracts:** unchanged. `InferenceResult` fields were already in the draft.

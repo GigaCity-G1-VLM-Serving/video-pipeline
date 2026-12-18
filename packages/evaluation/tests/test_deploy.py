@@ -114,7 +114,11 @@ def test_central_pod_body_uses_runpod_v2_fields(monkeypatch):
     monkeypatch.setenv("GIGACITY_CENTRAL_VOLUME_ID", "vol123")
     resolved = runpod_resolved()
     plan = deploy.central_pod_plan(
-        resolved, run_label="x", git_commit="c" * 40, admin_token="tok-secret"
+        resolved,
+        run_label="x",
+        git_commit="c" * 40,
+        admin_token="tok-secret",
+        infer_token="infer-secret",
     )
     body = plan["body"]
     assert set(body) <= {
@@ -156,9 +160,17 @@ def test_secrets_are_runpod_references(monkeypatch):
     )
     resolved = resolved.model_copy(update={"central_infra": profile})
     body = deploy.central_pod_plan(
-        resolved, run_label="x", git_commit="c", admin_token="t" * 8
+        resolved,
+        run_label="x",
+        git_commit="c",
+        admin_token="t" * 8,
+        infer_token="i" * 8,
     )["body"]
     assert body["env"]["VLLM_API_KEY"] == "{{ RUNPOD_SECRET_vllm_api_key }}"
+    # The per-run tokens reach the pod but never a printed or saved plan.
+    assert body["env"]["CENTRAL_INFER_TOKEN"] == "i" * 8
+    assert redact_body(body)["env"]["CENTRAL_INFER_TOKEN"] == "<redacted>"
+    assert redact_body(body)["env"]["CENTRAL_ADMIN_TOKEN"] == "<redacted>"
     assert body["env"]["HF_TOKEN"] == "{{ RUNPOD_SECRET_hf }}"
     assert "mounts" not in body  # no volume ID set: weights on container disk
     assert redact_body(body)["env"]["VLLM_API_KEY"].startswith("{{")

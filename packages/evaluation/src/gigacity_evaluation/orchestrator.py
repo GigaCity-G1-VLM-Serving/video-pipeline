@@ -143,7 +143,11 @@ def plan(resolved: Resolved, git: dict[str, Any]) -> dict[str, Any]:
     if resolved.mode == "runpod":
         out["central_pod"] = redacted_plan(
             central_pod_plan(
-                resolved, run_label="dry-run", git_commit=commit, admin_token="x" * 8
+                resolved,
+                run_label="dry-run",
+                git_commit=commit,
+                admin_token="x" * 8,
+                infer_token="x" * 8,
             )
         )
         out["edge_pod"] = redacted_plan(
@@ -260,7 +264,7 @@ class Orchestrator:
             }
             central = self.session.ensure_central(resolved)
             edge = self.session.ensure_edge(resolved)
-            secrets_seen = [central.admin_token, edge.token]
+            secrets_seen = [central.admin_token, central.infer_token, edge.token]
             meta["central"] = {"kind": central.kind, "pod_id": central.pod_id}
             meta["edge"] = {"kind": edge.kind, "pod_id": edge.pod_id}
             meta["edge_environment"] = edge.environment
@@ -383,6 +387,8 @@ class Orchestrator:
             {
                 "run_id": run_id,
                 "configs": configs,
+                # Sent over the agent's authenticated API; never saved to disk.
+                "central_token": central.infer_token,
                 "collect_resource_metrics": spec.results.collect_resource_metrics,
                 "sample_interval_s": spec.results.resource_sample_interval_s,
             },
