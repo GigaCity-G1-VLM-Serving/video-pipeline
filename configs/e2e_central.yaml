@@ -1,0 +1,26 @@
+# Phase 2: End-to-end integration config routing Edge A/B through Central C (/v1/infer).
+run_name: e2e-central-eval
+dataset:
+  questions_path: data/tad/dev_questions.json
+  labels_path: data/tad/dev_labels.json
+endpoint:
+  mode: central_api
+  base_url: "${CENTRAL_URL:-http://127.0.0.1:8200}"
+  api_key_env: VLLM_API_KEY
+  model: "${MODEL:-qwen3-vl-30b-a3b}"
+  prompt_variant: v1
+  concurrency: 4
+  timeout_s: 120
+preprocessing:
+  max_image_side: 448
+  jpeg_quality: 85
+  resize: true
+frame_cache_dir: data/tad/frame_cache
+output_dir: results/e2e-central-eval
+arms:
+  - name: uniform-16
+    selector: uniform
+    budget: 16
+  - name: motion-v2-16
+    selector: motion-v2
+    budget: 16

@@ -1,0 +1,69 @@
+# Central node: one RunPod GPU pod that runs the inference engine (vLLM) and C's
+# unified API (POST /v1/infer) side by side, started by gigacity_central.launch.
+#
+# This file describes the machine and execution environment. The model and its
+# serving flags come from configs/models/<model_profile>.yaml, and an experiment's
+# central.overrides block changes serving flags per run. See
+# docs/EXPERIMENT_INFRASTRUCTURE.md for the precedence rules.
+name: central
+role: central
+provider: runpod
+
+# Container image. null: use the model profile's image, which pins the vLLM
+# release (vllm/vllm-openai:v0.11.0 today). Set an image here only to try another
+# engine build; it is recorded in every run's metadata.
+image: null
+
+compute:
+  kind: gpu
+  # Empty: try the model profile's gpu_types in order. Otherwise every entry must
+  # also be in the model profile (an FP8 model needs an Ada or Hopper GPU).
+  gpu_types: []
+  # null: the model profile's gpu_count (tensor parallelism when above 1).
+  gpu_count: null
+
+cloud: SECURE
+# RunPod data center IDs, for example [US-TX-3]. A network volume must be in the
+# same data center as the pod, so set this when storage.network_volume_id_env is set.
+data_center_ids: []
+
+# Container disk in GB (wiped when the pod restarts). Holds the repository and,
+# without a network volume, the model weights.
+disk_gb: 80
+
+storage:
+  # Name of an environment variable that holds a RunPod network volume ID. When
+  # that variable is set, the volume is mounted at mount_path so model weights
+  # download once and survive pods. When it is unset, weights go on container disk.
+  network_volume_id_env: GIGACITY_CENTRAL_VOLUME_ID
+  mount_path: /workspace
+  # Hugging Face cache (HF_HOME) for model weights.
+  model_cache_dir: /workspace/hf-cache
+  # Launcher state: results log, telemetry, logs, server info.
+  state_dir: /workspace/gigacity
+
+ports:
+  central_api: 8200
+  engine: 8000
+# Keep the engine internal to the pod (127.0.0.1). Experiments with
+# central.endpoint_mode: direct_vllm set this to true automatically.
+expose_engine: false
+
+repository:
+  url: https://github.com/GigaCity-G1-VLM-Serving/video-pipeline.git
+  # Name of a RunPod secret that holds a GitHub token, for a private repository.
+  # null: clone without credentials.
+  token_secret: null
+
+secrets:
+  # RunPod secret holding the vLLM API key (same secret as A/B's pod templates).
+  # null: vLLM runs without an API key, reachable only inside the pod.
+  vllm_api_key: null
+  # RunPod secret holding a Hugging Face token, for gated models. null: none.
+  hf_token: null
+
+readiness:
+  # Seconds to wait for the pod to start, the weights to download, and vLLM to
+  # pass /health. The orchestrator polls the central API's /ready.
+  startup_timeout_s: 1800
+  poll_s: 15

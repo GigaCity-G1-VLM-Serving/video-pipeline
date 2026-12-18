@@ -1,0 +1,12 @@
+# Remote sweep: edge settings reuse the same pods; a vLLM flag change restarts
+# only the central pod. One comparison report at the end.
+#   uv run python -m gigacity_evaluation sweep --config configs/experiments/sweep_runpod.yaml --dry-run
+name: frame-budget-sweep
+base_config: baseline_runpod.yaml
+sweep:
+  edge.arms:
+    - [{name: uniform-4, selector: uniform, budget: 4}]
+    - [{name: uniform-8, selector: uniform, budget: 8}]
+    - [{name: uniform-16, selector: uniform, budget: 16}]
+    - [{name: uniform-32, selector: uniform, budget: 32}]
+  central.overrides.max_num_batched_tokens: [2048, 4096]

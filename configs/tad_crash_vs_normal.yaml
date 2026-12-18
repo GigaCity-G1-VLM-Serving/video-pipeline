@@ -1,0 +1,37 @@
+# Stage C (Part 2): Real quiet-road false-alarm benchmark across 404 TAD CCTV clips
+# (277 accident vs. 127 normal traffic clips) using the fixed live-monitoring prompt.
+run_name: tad-crash-vs-normal
+dataset:
+  questions_path: data/tad/crash_vs_normal_questions.json
+  labels_path: data/tad/crash_vs_normal_labels.json
+endpoint:
+  mode: direct_vllm
+  base_url: "${POD_URL:-http://127.0.0.1:8000}"
+  api_key_env: VLLM_API_KEY
+  model: "${MODEL:-qwen3-vl-30b-a3b}"
+  prompt_variant: v1
+  concurrency: 8
+  timeout_s: 120
+preprocessing:
+  max_image_side: 448
+  jpeg_quality: 85
+  resize: true
+frame_cache_dir: data/tad/frame_cache
+output_dir: results/tad-crash-vs-normal
+arms:
+  - name: uniform-16
+    selector: uniform
+    budget: 16
+  - name: motion-16
+    selector: motion
+    budget: 16
+  - name: motion-v2-16
+    selector: motion-v2
+    budget: 16
+  - name: ecoframe-8-to-32
+    selector: motion-v2
+    adaptive:
+      initial_budget: 8
+      escalated_budget: 32
+      low_threshold: 0.40
+      high_threshold: 0.95
