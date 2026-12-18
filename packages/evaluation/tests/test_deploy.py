@@ -40,8 +40,11 @@ def runpod_resolved(**central):
 class FakeRunPod:
     """Records calls; pods go PROVISIONING -> RUNNING."""
 
-    def __init__(self, *, reject_gpus=(), fail_delete=False, unavailable=()):
+    def __init__(
+        self, *, reject_gpus=(), reject_cpus=(), fail_delete=False, unavailable=()
+    ):
         self.reject_gpus = set(reject_gpus)
+        self.reject_cpus = set(reject_cpus)
         self.unavailable = set(unavailable)
         self.fail_delete = fail_delete
         self.created: list[dict] = []
@@ -54,7 +57,8 @@ class FakeRunPod:
     def request(self, path, method="GET", body=None, query=None):
         assert (path, method) == ("/pods", "POST")
         gpu = body.get("gpu", {}).get("id")
-        if gpu in self.reject_gpus:
+        cpu = body.get("cpu", {}).get("id")
+        if gpu in self.reject_gpus or cpu in self.reject_cpus:
             raise RunPodError("no capacity", 400)
         pod = {"id": f"pod{len(self.created)}", "status": "PROVISIONING"}
         self.created.append(body)
@@ -292,3 +296,25 @@ def test_pod_names_use_gigacity_g1_and_user_id(monkeypatch, tmp_path):
     )
     assert c_user["body"]["name"] == "gigacity-g1-ac3354-central-r1"
     assert e_user["body"]["name"] == "gigacity-g1-ac3354-edge-r1"
+
+
+def test_edge_cpu_falls_back_and_hints_on_volume_datacenter_mismatch(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(deploy, "http_status", lambda *_a, **_kw: 200)
+    monkeypatch.setenv("GIGACITY_EDGE_VOLUME_ID", "edge-vol")
+
+    fake = FakeRunPod(reject_cpus={"cpu5c"})
+    with session(tmp_path / "fallback", fake) as s:
+        endpoint = s.ensure_edge(runpod_resolved())
+        assert endpoint.url == "https://pod0-8300.proxy.runpod.net"
+        [entry] = resources(tmp_path / "fallback")
+        assert entry["placement"] == "cpu3c"
+    assert fake.deleted == ["pod0"]
+
+    all_rejected = FakeRunPod(reject_cpus={"cpu5c", "cpu3c"})
+    s2 = session(tmp_path / "mismatch", all_rejected)
+    with pytest.raises(DeploymentError, match="mounted network volume"):
+        s2.ensure_edge(runpod_resolved())
+    s2.close()
+    assert all_rejected.created == []

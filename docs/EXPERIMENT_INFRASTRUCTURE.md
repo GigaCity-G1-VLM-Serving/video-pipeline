@@ -42,12 +42,17 @@ configs/infrastructure/{edge,central}.yaml   configs/models/*.yaml
 
    It runs C's real server with a synthetic model and the real edge agent and A/B
    runner on generated clips. Results are marked `is_synthetic: true`.
-4. **Configure RunPod.** Put `RUNPOD_API_KEY=...` in `.env` (git-ignored) or the
-   environment. Create a network volume, copy the dataset to it so that
-   `data/tad/...` paths exist under its `data/` folder, and export
+4. **Configure RunPod.** Put `RUNPOD_API_KEY=...` (and optionally
+   `GIGACITY_USER=<your-id>` so pods are named `gigacity-g1-<your-id>-...`) in
+   `.env` (git-ignored) or the environment. Create a network volume in a
+   datacenter that supports **CPU pods** (for example `EUR-IS-1`; some GPU
+   datacenters such as `US-TX-3` do not offer CPU flavors), copy the dataset to
+   it so that `data/tad/...` paths exist under its `data/` folder with
+   repo-relative video paths (`data/tad/videos/...`, emitted by default by
+   `gigacity_edge.analysis.tad_manifest`), and export
    `GIGACITY_EDGE_VOLUME_ID=<volume id>`. Optionally export
-   `GIGACITY_CENTRAL_VOLUME_ID` so model weights download once. The volume must be
-   in the data center you set in `data_center_ids`.
+   `GIGACITY_CENTRAL_VOLUME_ID` so model weights download once. If you pin
+   `data_center_ids`, it must match the volume's datacenter.
    Commit and push your branch: pods check out the exact commit you run from.
 5. **Run a remote experiment.** Look first, then run (this starts paid pods):
 
@@ -290,13 +295,18 @@ model ID, prompt tokens and Yes probability in `inference_results.jsonl`, a
   come from its CSV. Adding both is a small change in `experiment.py` (A/B's #13).
 - `end_to_end_ms` needs a capture-time origin, which whole-clip requests do not
   have.
-- CPU flavor `cpu5c` is RunPod's documented example; check the flavors your
-  account offers with `GET https://api.runpod.io/v2/catalog/cpus`.
+- Edge CPU pods try `cpu5c` then `cpu3c` (`configs/infrastructure/edge.yaml`).
+  When mounting `GIGACITY_EDGE_VOLUME_ID`, the volume must live in a RunPod
+  datacenter that offers those CPU flavors (verified on `EUR-IS-1`; GPU-only
+  datacenters such as `US-TX-3` reject CPU pod creation). Check available
+  flavors with `GET https://api.runpod.io/v2/catalog/cpus`.
 - The central pod installs C into the vLLM image with `pip --no-deps`; edge pods
   run `uv sync --locked` at start (a few minutes). Docker images are deferred
   (decision 21).
-- Nothing here has run on RunPod yet; payloads follow RunPod's v2 API reference and
-  A/B's tested client, and the launcher was tested with a stand-in engine process.
+- Live `existing` and 2-pod `runpod` smoke runs (`smoke_runpod.yaml`, `EUR-IS-1`
+  `cpu5c` edge + `NVIDIA L40S` central running `Qwen3-VL-30B-A3B-Instruct-FP8`
+  at 32 frames) have been verified end to end on RunPod, including result
+  collection and automatic pod teardown.
 
 ## Review needed
 

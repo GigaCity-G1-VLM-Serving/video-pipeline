@@ -21,9 +21,9 @@ uv_extras: []
 compute:
   kind: cpu
   # RunPod CPU flavor IDs, tried in order. List valid IDs with
-  # GET https://api.runpod.io/v2/catalog/cpus. cpu5c is the example from
-  # RunPod's API reference; check it against your account's catalog.
-  cpu_flavor_ids: [cpu5c]
+  # GET https://api.runpod.io/v2/catalog/cpus. cpu5c is tried first (verified on
+  # EUR-IS-1), falling back to cpu3c if cpu5c has no capacity.
+  cpu_flavor_ids: [cpu5c, cpu3c]
   # vCPUs: a power of two that the flavor offers. RAM follows from the flavor.
   vcpu_count: 8
 
@@ -35,7 +35,9 @@ disk_gb: 40
 storage:
   # Environment variable holding the ID of a RunPod network volume that already
   # contains the dataset (see the runbook for how to populate it). CPU pods
-  # support network volumes but not a pod-local persistent volume.
+  # support network volumes but not a pod-local persistent volume. The volume
+  # must live in a datacenter that offers CPU pods (e.g. EUR-IS-1; some GPU
+  # datacenters such as US-TX-3 have no CPU flavors).
   network_volume_id_env: GIGACITY_EDGE_VOLUME_ID
   mount_path: /workspace
   # The repository's data/ directory points here, so manifest paths such as

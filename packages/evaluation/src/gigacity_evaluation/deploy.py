@@ -445,8 +445,14 @@ class Session:
             )
             self.log(f"created {plan['role']} pod {pod['id']} on {candidate}")
             return pod
+        hint = ""
+        if field_name == "cpu" and "mounts" in body:
+            hint = (
+                "; check that the mounted network volume is in a datacenter that "
+                "offers these CPU flavors (e.g. EUR-IS-1)"
+            )
         raise DeploymentError(
-            f"no {plan['role']} pod could be placed ({'; '.join(errors) or 'none'})"
+            f"no {plan['role']} pod could be placed ({'; '.join(errors) or 'none'}){hint}"
         )
 
     def _wait_running(self, pod_id: str, deadline: float, poll_s: float) -> None:
