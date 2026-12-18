@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -166,3 +167,45 @@ def test_build_manifests_deduplicates_splits_and_strips_labels(tmp_path):
         eval_id: "yes",
         norm_id: "no",
     }
+
+
+def test_build_manifests_writes_portable_relative_paths(tmp_path, monkeypatch):
+    video_root = tmp_path / "data" / "tad" / "videos"
+    clip_id = "TAD-benchmark/Accident-Bench/acc_01.mp4"
+    _write_mp4(video_root / clip_id, frames=8, fps=4, color=(255, 255, 255))
+
+    annotations_path = tmp_path / "bcq.json"
+    annotations_path.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {"video_id": clip_id, "question": "Crash?", "answer": "Yes"},
+                    {"video_id": clip_id, "question": "Fire?", "answer": "No"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    out_rel = tmp_path / "out_rel"
+    build_manifests(
+        video_root=Path("data/tad/videos"),
+        annotations_path=annotations_path,
+        shortlist_path=None,
+        temporal_path=None,
+        out_dir=out_rel,
+    )
+    eval_rel = json.loads((out_rel / "eval_questions.json").read_text(encoding="utf-8"))
+    assert {r["video"] for r in eval_rel} == {f"data/tad/videos/{clip_id}"}
+
+    out_abs = tmp_path / "out_abs"
+    build_manifests(
+        video_root=video_root.resolve(),
+        annotations_path=annotations_path,
+        shortlist_path=None,
+        temporal_path=None,
+        out_dir=out_abs,
+    )
+    eval_abs = json.loads((out_abs / "eval_questions.json").read_text(encoding="utf-8"))
+    assert {r["video"] for r in eval_abs} == {f"data/tad/videos/{clip_id}"}

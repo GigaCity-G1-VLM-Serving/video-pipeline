@@ -87,6 +87,17 @@ def is_normal_path(video_id: str) -> bool:
     return "/normal/" in video_id.lower()
 
 
+def _manifest_video_path(path: Path, *, base_dir: Path | None = None) -> str:
+    """Return a portable POSIX path relative to ``base_dir`` (or CWD) when possible."""
+    if base_dir is None and not path.is_absolute():
+        return path.as_posix()
+    root = (base_dir or Path.cwd()).resolve()
+    for candidate in (path, path.resolve()):
+        if candidate.is_absolute() and candidate.is_relative_to(root):
+            return candidate.relative_to(root).as_posix()
+    return path.as_posix()
+
+
 def _write_split(
     out: Path, name: str, questions: list[dict], labels: list[dict]
 ) -> None:
@@ -106,6 +117,7 @@ def build_manifests(
     temporal_path: Path | None,
     out_dir: Path,
     max_duration_s: float = 300.0,
+    path_base: Path | None = None,
 ) -> dict:
     """Scan extracted TAD clips and emit dev, eval, and crash_vs_normal splits."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -161,7 +173,7 @@ def build_manifests(
             )
             continue
         seen_hashes[digest] = video_id
-        meta["path"] = str(path.resolve())
+        meta["path"] = _manifest_video_path(path, base_dir=path_base)
         meta["has_temporal_interval"] = video_id in intervals
         valid_meta[video_id] = meta
 
