@@ -1,7 +1,11 @@
-# C serving runbook (proposed)
+# C serving runbook (manual setup)
 
-**Status: proposed, not yet run on a GPU.** Settings here are pinned to match the
-decision log and A/B's published runs so C's numbers are comparable with theirs.
+**Status: used for C's [November 17 serving-load results](results/2026-11-17-c-serving-load-qwen3-30b-l40s.md).**
+For new runs, the packaged path replaces these manual steps: `gigacity_central.launch`
+starts vLLM and C on one GPU pod from a model profile, through the experiment
+orchestrator ([EXPERIMENT_INFRASTRUCTURE.md](EXPERIMENT_INFRASTRUCTURE.md)). Settings
+here are pinned to match the decision log and A/B's published runs so C's numbers are
+comparable with theirs.
 
 ## What this measures, and why it is not a repeat of A/B's work
 
