@@ -12,13 +12,14 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from gigacity_contracts import InferenceRequest
+from gigacity_contracts import EdgeRecord, InferenceRequest
 from gigacity_edge.experiment import (
     CSV_FIELDS,
     ExperimentConfig,
     PreprocessingConfig,
     load_config,
     prepare_encoded_frames,
+    prepare_frames,
     run_experiment,
 )
 from gigacity_edge.standins.mock_central import mock_result
@@ -535,3 +536,158 @@ def test_central_api_runs_send_the_infer_token(
         else f"Bearer {central_token or env_token}"
     )
     assert sent == expected_header
+
+
+def test_prepare_frames_times_decode_and_encode_and_caches_them(tmp_path):
+    video_path = tmp_path / "timed.avi"
+    _make_video(video_path, frames=10, fps=5)
+    cache_dir = tmp_path / "cache"
+    args = {
+        "roi_zoom": False,
+        "selector_params": {},
+        "prep": PreprocessingConfig(max_image_side=112, jpeg_quality=80),
+        "cache_dir": cache_dir,
+    }
+
+    first = prepare_frames(video_path, "uniform", 4, **args)
+    second = prepare_frames(video_path, "uniform", 4, **args)
+
+    assert not first.from_cache
+    assert first.decode_ms >= 0 and first.encode_ms >= 0
+    assert second.from_cache
+    assert (second.decode_ms, second.encode_ms) == (first.decode_ms, first.encode_ms)
+    assert second.frames == first.frames
+
+
+def test_cache_entries_without_timings_are_recomputed(tmp_path):
+    video_path = tmp_path / "old.avi"
+    _make_video(video_path, frames=10, fps=5)
+    cache_dir = tmp_path / "cache"
+    args = {
+        "roi_zoom": False,
+        "selector_params": {},
+        "prep": PreprocessingConfig(max_image_side=112, jpeg_quality=80),
+        "cache_dir": cache_dir,
+    }
+    prepare_frames(video_path, "uniform", 4, **args)
+    (entry,) = cache_dir.glob("*.json")
+    old = json.loads(entry.read_text())
+    del old["decode_ms"], old["encode_ms"]  # the format before #28
+    entry.write_text(json.dumps(old))
+
+    upgraded = prepare_frames(video_path, "uniform", 4, **args)
+
+    assert not upgraded.from_cache  # timings were measured again
+    assert {"decode_ms", "encode_ms"} <= set(json.loads(entry.read_text()))
+    assert prepare_frames(video_path, "uniform", 4, **args).from_cache
+
+
+def test_run_writes_edge_records_and_timing_columns(tmp_path, capsys):
+    video = tmp_path / "rec.avi"
+    _make_video(video, frames=12, fps=6)
+    questions = tmp_path / "questions.json"
+    questions.write_text(
+        json.dumps(
+            [
+                {
+                    "case_id": "case_1",
+                    "video_id": "vid_1",
+                    "video": str(video),
+                    "question": "Did clip_one have a crash?",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    _FakeVllmHandler.requests_seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeVllmHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        config = ExperimentConfig.model_validate(
+            {
+                "run_name": "records",
+                "dataset": {"questions_path": str(questions)},
+                "endpoint": {
+                    "base_url": f"http://127.0.0.1:{server.server_port}",
+                    "model": "fake-qwen",
+                    "concurrency": 1,
+                },
+                "arms": [
+                    {"name": "uniform-4", "selector": "uniform", "budget": 4},
+                    {"name": "uniform-3", "selector": "uniform", "budget": 3},
+                    {
+                        "name": "adaptive",
+                        "selector": "uniform",
+                        # The fake server answers p=0.95 at 4 frames; a 0.99 high
+                        # threshold makes that uncertain, so stage 2 runs.
+                        "adaptive": {
+                            "initial_budget": 4,
+                            "escalated_budget": 8,
+                            "high_threshold": 0.99,
+                        },
+                    },
+                ],
+                "output_dir": str(tmp_path / "out"),
+            }
+        )
+        out_csv = run_experiment(config)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    rows = {row["arm"]: row for row in csv.DictReader(out_csv.open())}
+    for row in rows.values():
+        assert int(row["decode_ms"]) >= 0 and int(row["encode_ms"]) >= 0
+        assert row["frame_cache_hit"] == "0"  # no frame_cache_dir configured
+
+    records_path = tmp_path / "out" / "records.edge_records.jsonl"
+    records = [
+        EdgeRecord.model_validate_json(line)
+        for line in records_path.read_text().splitlines()
+    ]
+    # uniform-4, plus both adaptive stages (4 then 8); uniform-3 is skipped because
+    # the EdgeRecord contract accepts only 4, 8, 16, or 32 frames (#17).
+    assert sorted(r.frame_budget for r in records) == [4, 4, 8]
+    assert all(r.run_id == "records" and r.status == "sent" for r in records)
+    by_window = {r.window.window_id: r for r in records}
+    stage2 = by_window["records:case_1:b8"]
+    assert len(stage2.selected_capture_ms) == 8
+    assert stage2.round_trip_ms is not None
+    # Records follow task order: uniform-4, then the adaptive arm's two stages. The
+    # adaptive CSV row reports the cost of both stages.
+    adaptive = rows["adaptive"]
+    assert adaptive["stage2_escalated"] == "1"
+    stage1, stage2_record = records[1], records[2]
+    assert (stage1.frame_budget, stage2_record.frame_budget) == (4, 8)
+    assert int(adaptive["encode_ms"]) == stage1.encode_ms + stage2_record.encode_ms
+    assert int(adaptive["decode_ms"]) == stage1.decode_ms + stage2_record.decode_ms
+    assert "EdgeRecords skipped (1): frame budget 3" in capsys.readouterr().out
+
+
+def test_resume_refuses_a_csv_from_an_older_runner(tmp_path):
+    video = tmp_path / "old.avi"
+    _make_video(video, frames=12, fps=6)
+    questions = tmp_path / "questions.json"
+    questions.write_text(
+        json.dumps(
+            [{"case_id": "c1", "video_id": "v1", "video": str(video), "question": "Q?"}]
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    old_fields = [f for f in CSV_FIELDS if f not in ("decode_ms", "encode_ms")]
+    with (out / "old_run.csv").open("w", newline="") as handle:
+        csv.DictWriter(handle, fieldnames=old_fields).writeheader()
+    config = ExperimentConfig.model_validate(
+        {
+            "run_name": "old_run",
+            "dataset": {"questions_path": str(questions)},
+            "endpoint": {"base_url": "http://127.0.0.1:9", "model": "m"},
+            "arms": [{"name": "u4", "selector": "uniform", "budget": 4}],
+            "output_dir": str(out),
+        }
+    )
+
+    with pytest.raises(ValueError, match="different columns"):
+        run_experiment(config, resume=True)

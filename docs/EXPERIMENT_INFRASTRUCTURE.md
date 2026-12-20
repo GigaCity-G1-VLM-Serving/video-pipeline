@@ -191,7 +191,7 @@ results/<experiment>/<run_id>/
                       prediction, Yes probability, tokens, bytes, timings, deadline
   requests.csv        A/B runner rows from every arm
   inference_results.jsonl   C's own record of every request it answered
-  edge/               edge job: per-arm CSVs and runner configs, edge_metrics.csv,
+  edge/               edge job: per-arm CSVs, EdgeRecord JSONL, and runner configs, edge_metrics.csv,
                       edge_environment.json, job.json (arm timings)
   central_metrics.csv GPU utilisation and memory, KV cache use, queue depth (launcher)
   central_server_info.json
@@ -223,7 +223,11 @@ IDs are unique across arms.
 - `round_trip_ms` is the edge-measured latency. `central_service_ms` is C's time
   around its engine call (including C's HTTP call to vLLM); it is not GPU time.
 - A metric that cannot be computed is `null` with a reason under `unavailable`.
-  `end_to_end_ms` and `encode_ms` are unavailable today (see Limitations).
+  `end_to_end_ms` is unavailable today (see Limitations).
+- `select_ms`, `decode_ms`, and `encode_ms` are the edge's cost of preparing the
+  frames, from A/B's runner CSV. When frames come from the frame cache, these are
+  the times measured when the frames were first prepared (possibly on another
+  machine); `frame_cache_hits` in the summary counts those rows.
 - Labels stay on the orchestrator machine. Edge jobs contain questions only.
 
 ## Failure behaviour and cleanup
@@ -291,8 +295,9 @@ model ID, prompt tokens and Yes probability in `inference_results.jsonl`, a
 - Workload is closed loop over whole clips. Open-loop camera replay, 10 s
   windows, deadline enforcement at C, and uplink emulation are B's and C's later
   milestones; their YAML keys are rejected until then.
-- A/B's runner does not log encode time separately or write `EdgeRecord`s; rows
-  come from its CSV. Adding both is a small change in `experiment.py` (A/B's #13).
+- A/B's runner writes an `EdgeRecord` per request only when the frame budget is
+  4, 8, 16, or 32, the budgets the contract allows (#17); it skips and counts
+  the others.
 - `end_to_end_ms` needs a capture-time origin, which whole-clip requests do not
   have.
 - Edge CPU pods try `cpu5c` then `cpu3c` (`configs/infrastructure/edge.yaml`).
@@ -314,8 +319,8 @@ model ID, prompt tokens and Yes probability in `inference_results.jsonl`, a
   through the edge agent instead of replacing it. #13 (orchestrator in
   `experiment.py`) should decide whether to call this orchestrator or keep its own
   `runpod:` block; the two should not both own pods. Agreed on #24: this
-  orchestrator owns pods. Also: encode time / `EdgeRecord` output in the runner.
-  (The `/v1/infer` bearer token is done.)
+  orchestrator owns pods. The `/v1/infer` bearer token (#26) and encode time /
+  `EdgeRecord` output in the runner (#28) are done.
 - **C/D:** C's server gained collection endpoints, a results log, `/ready`, and
   optional bearer auth; the launcher is new.
 - **Contracts:** unchanged. `InferenceResult` fields were already in the draft.

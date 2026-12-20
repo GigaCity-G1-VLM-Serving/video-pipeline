@@ -28,6 +28,7 @@ METRICS = (
     ("RTT p50 ms", "system", "round_trip_ms_p50"),
     ("RTT p95 ms", "system", "round_trip_ms_p95"),
     ("C service p50 ms", "system", "central_service_ms_p50"),
+    ("edge encode p50 ms", "system", "encode_ms_p50"),
     ("request bytes", "system", "request_bytes_mean"),
     ("GPU util %", "system", "gpu_util_pct_mean"),
     ("KV cache % max", "system", "kv_cache_usage_pct_max"),

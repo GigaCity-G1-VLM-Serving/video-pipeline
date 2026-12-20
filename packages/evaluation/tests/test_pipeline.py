@@ -80,7 +80,11 @@ def test_mock_experiment_end_to_end(tmp_path):
     assert arm["system"]["attempted"] == arm["system"]["completed"] == 4
     assert arm["system"]["central_service_ms_p50"] is not None
     assert arm["quality"]["yes_probability_coverage"] == 1.0
-    assert "encode_ms" in arm["unavailable"]
+    # Edge cost from A/B's runner (#28): measured, not reported as unavailable.
+    for key in ("select_ms_p50", "decode_ms_p50", "encode_ms_p50"):
+        assert arm["system"][key] is not None
+        assert key not in arm["unavailable"]
+    assert "Edge select / decode / encode p50" in (run / "summary.md").read_text()
     windows = [
         json.loads(line) for line in (run / "windows.jsonl").read_text().splitlines()
     ]
