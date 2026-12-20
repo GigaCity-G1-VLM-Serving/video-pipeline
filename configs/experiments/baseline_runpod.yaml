@@ -1,0 +1,49 @@
+# Full remote experiment: one central GPU pod (vLLM + C) and one edge CPU pod.
+#   export RUNPOD_API_KEY=...            # or put it in .env
+#   export GIGACITY_EDGE_VOLUME_ID=...   # network volume holding data/tad/...
+#   uv run python -m gigacity_evaluation run --config configs/experiments/baseline_runpod.yaml --dry-run
+#   uv run python -m gigacity_evaluation run --config configs/experiments/baseline_runpod.yaml
+# Creates paid pods and deletes them at the end, also after failures.
+name: baseline
+description: TAD held-out QA through C on the pinned benchmark model
+seed: 0
+
+infrastructure:
+  mode: runpod
+  edge: {profile: edge, replicas: 1}
+  central: {profile: central, replicas: 1}
+
+central:
+  backend: vllm
+  model_profile: qwen3-vl-30b-a3b-fp8
+  endpoint_mode: central_api
+  request_timeout_s: 120
+  overrides:
+    max_num_batched_tokens: 4096
+    max_num_seqs: 16
+    gpu_memory_utilization: 0.90
+    kv_cache_dtype: auto
+    prefix_caching: false
+
+edge:
+  arms:
+    - {name: uniform-16, selector: uniform, budget: 16}
+    - {name: motion-v2-16, selector: motion-v2, budget: 16}
+    - {name: motion-v2-32, selector: motion-v2, budget: 32}
+  max_image_side: 448
+  jpeg_quality: 85
+
+workload:
+  dataset: tad
+  split: eval
+  questions_path: data/tad/eval_questions.json
+  # Labels stay on this machine and are used only for scoring.
+  labels_path: data/tad/eval_labels.json
+  mode: closed_loop
+  concurrency: 4
+
+evaluation:
+  deadline_ms: 5000
+
+lifecycle:
+  auto_teardown: true

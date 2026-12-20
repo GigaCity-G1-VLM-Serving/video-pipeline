@@ -1,0 +1,24 @@
+# Use endpoints that are already running (for example a central pod you started
+# with packages/central/README.md). The edge agent runs on this machine.
+#   CENTRAL_URL=https://<pod-id>-8200.proxy.runpod.net \
+#   uv run python -m gigacity_evaluation run --config configs/experiments/existing_endpoint.yaml
+# Set CENTRAL_ADMIN_TOKEN if the central server was started with one.
+name: existing
+seed: 0
+infrastructure:
+  mode: existing
+  central:
+    profile: central
+    url: "${CENTRAL_URL:-http://127.0.0.1:8200}"
+central:
+  backend: vllm
+  model_profile: qwen3-vl-30b-a3b-fp8
+  endpoint_mode: central_api
+edge:
+  arms:
+    - {name: uniform-16, selector: uniform, budget: 16}
+workload:
+  dataset: tad
+  questions_path: data/tad/dev_questions.json
+  labels_path: data/tad/dev_labels.json
+  concurrency: 4

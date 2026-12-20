@@ -1,0 +1,45 @@
+name: CI
+
+# Runs on every pull request, whatever its target branch, so stacked PRs are
+# checked too, and on pushes to the shared branches. Each step matches a poe
+# task, so `uv run poe check` runs the same checks locally.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main, feat/ab-whole-video-pipeline]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+
+      - name: Install Locked Dependencies
+        run: uv sync --locked
+
+      - name: Format
+        run: uv run --no-sync poe format-check
+
+      - name: Lint
+        run: uv run --no-sync poe lint-check
+
+      - name: Test
+        run: uv run --no-sync poe test
