@@ -25,17 +25,61 @@ flowchart LR
 - D joins edge and central records by window identity and compares against baselines.
 
 The shared contracts hold window metadata plus draft inference request, result, and
-edge-record models proposed by A/B. Component modules expose no stable runtime API yet. RunPod is the initial GPU target from the meeting;
-physical edge limits are simulated. Keep deployment/provider details outside contracts.
+edge-record models. They are still drafts (see [contracts](contracts.md)), but both
+sides now implement the request and result. RunPod is the GPU target; physical edge
+limits are simulated. Keep deployment and provider details outside contracts.
+
+## Packaged components (on `main` since #27)
+
+```mermaid
+flowchart LR
+    X["configs/experiments/*.yaml"] --> O["D: orchestrator<br/>python -m gigacity_evaluation"]
+    M["configs/models/*.yaml"] --> O
+    I["configs/infrastructure/*.yaml"] --> O
+    O -- "job + infer token" --> EA["edge agent<br/>(CPU pod or local)"]
+    EA --> R["A/B runner<br/>experiment.py + selectors"]
+    R -- "ServingClient:<br/>POST /v1/infer, bearer token" --> C["C server<br/>gigacity_central"]
+    C --> V["vLLM, 127.0.0.1<br/>same GPU pod"]
+    O -- "collect records, metrics,<br/>logs; delete pods" --> EA
+    O --> C
+```
+
+- **Edge (A/B, `packages/edge`).** The selector registry
+  (`selector_adapter.py`, [selectors](selectors.md)) picks frames. The runner
+  (`experiment.py`) decodes, resizes, and JPEG-encodes them, and sends each request
+  through `ServingClient`. `ServingClient` calls either C's `/v1/infer`
+  (`central_api`) or vLLM directly (`direct_vllm`, for A/B baselines), with one
+  shared prompt module. Model profiles and the RunPod REST v2 client
+  (`model_profiles.py`, `runpod.py`, `scripts/runpod_ctl.py`) also live here.
+- **Central (C, `packages/central`).** C's HTTP server implements the request and
+  result contract over a vLLM backend. It returns the Yes probability, token counts,
+  and full model ID, keeps a results log, and serves collection endpoints. The
+  launcher (`gigacity_central.launch`) starts vLLM and C together on one GPU pod.
+- **Evaluation (D, `packages/evaluation`).** The orchestrator resolves an experiment
+  file against the infrastructure and model profiles, deploys locally or on RunPod,
+  sends one job per run to the edge agent, collects the edge CSVs and C's records,
+  joins them by `run_id` and `window_id`, computes metrics, writes reports, and
+  always deletes the pods it created.
+
+Security: `POST /v1/infer` needs a per-session bearer token, and C's collection
+endpoints and the edge agent each have their own token (decision 25). Keys are
+RunPod secret references, never stored in the repository.
+
+Not built yet (future work): open-loop replay of 10 s windows, uplink emulation,
+C's budget feedback to the edge, and D's verified windows. The workload is
+closed-loop over whole clips. Experiment files reject these settings until they
+exist.
 
 ## Design decisions
 
 The [decision log](decisions.md) records each decision and whether it is agreed or
-only proposed. A/B have proposed JPEG frames sent to vLLM as separate images, a
-request/result/edge-record shape, and defaults for windows, deadlines, and budgets;
-these await C/D review. Full-video archival is an experimental question, not a
-required storage subsystem. No implementation should treat a proposed decision as
-agreed.
+only proposed. Agreed: the benchmark model, RunPod templates and YAML configs instead
+of Docker images, the orchestrator and its configuration layers, the `/v1/infer`
+token, and model profiles as the single source. Still proposed: JPEG frames sent to
+vLLM as separate images, the request/result/edge-record shape, and defaults for
+windows, deadlines, and budgets. Full-video archival is an experimental question,
+not a required storage subsystem. No implementation should treat a proposed decision
+as agreed.
 
 ## Research references
 

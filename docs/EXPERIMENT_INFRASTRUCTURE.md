@@ -1,8 +1,8 @@
 # Experiment infrastructure: deploy, run, collect, compare
 
-**Status:** proposed by C/D (December 8, 2026), built on A/B's runner, selector
-registry, serving client, and model profiles. Needs joint A/B and C/D review (see
-[Review needed](#review-needed)).
+**Status:** agreed and on `main` (decisions 22–24). Built by C/D (December 8, 2026)
+on A/B's runner, selector registry, serving client, and model profiles; reviewed by
+both teams and checked live on RunPod on #27 (see [Review status](#review-status)).
 
 One experiment file describes a whole edge-to-central experiment. One command
 deploys the nodes, runs the workload, collects every record, evaluates, writes a
@@ -313,14 +313,11 @@ model ID, prompt tokens and Yes probability in `inference_results.jsonl`, a
   at 32 frames) have been verified end to end on RunPod, including result
   collection and automatic pod teardown.
 
-## Review needed
+## Review status
 
-- **A/B:** this calls `gigacity_edge.experiment.run_experiment` once per arm
-  through the edge agent instead of replacing it. #13 (orchestrator in
-  `experiment.py`) should decide whether to call this orchestrator or keep its own
-  `runpod:` block; the two should not both own pods. Agreed on #24: this
-  orchestrator owns pods. The `/v1/infer` bearer token (#26) and encode time /
-  `EdgeRecord` output in the runner (#28) are done.
-- **C/D:** C's server gained collection endpoints, a results log, `/ready`, and
-  optional bearer auth; the launcher is new.
-- **Contracts:** unchanged. `InferenceResult` fields were already in the draft.
+Reviewed and merged: the orchestrator and launcher (#24, approved by A/B), the
+`/v1/infer` token (#25, #26), and the merge into `main` (#27). A/B agreed that this
+orchestrator owns RunPod pods; A/B's runner does not start pods (decision 22).
+Contracts: #23 added 32 to `FrameBudget`; the other `InferenceResult` fields were
+already in the draft. Encode time and `EdgeRecord` output from A/B's runner are
+in #29 (issue #28).
