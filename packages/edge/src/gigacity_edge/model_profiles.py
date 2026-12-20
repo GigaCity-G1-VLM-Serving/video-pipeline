@@ -10,6 +10,7 @@ To add a model, copy an existing profile, change ``name``, ``model_id``,
 ``python packages/edge/scripts/runpod_ctl.py render --profile <name>`` to check it.
 """
 
+import json
 import shlex
 from pathlib import Path
 from typing import Self
@@ -81,7 +82,9 @@ class ModelProfile(BaseModel):
             "--max-model-len",
             str(self.max_model_len),
             "--limit-mm-per-prompt",
-            f'{{"image": {self.max_images}}}',
+            # "video": 0 matches gigacity_central.serving_flags: no video memory
+            # is reserved, because the edge sends only images.
+            json.dumps({"image": self.max_images, "video": 0}, separators=(",", ":")),
             "--gpu-memory-utilization",
             f"{self.gpu_memory_utilization:g}",
         ]

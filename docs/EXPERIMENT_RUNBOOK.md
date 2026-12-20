@@ -103,6 +103,24 @@ Every experiment parameter lives in a YAML file (no hardcoded URLs, paths, or se
 | `arms[].roi_zoom` | Add zoomed crops around interacting vehicles (`yolo-interact`) | `false` |
 | `arms[].adaptive` | Two-stage EcoFrame config (`initial_budget`, `escalated_budget`, `low_threshold`, `high_threshold`) | `8 -> 32`, `[0.15, 0.85]` |
 
+Each run writes three files to `output_dir`:
+
+- `<run_name>.csv`: one row per question and arm. Besides the answer, bytes, and
+  round trip, it has the edge cost of preparing the frames: `select_ms`,
+  `decode_ms` (reading the frames from the video), and `encode_ms` (resize, JPEG,
+  and base64, ROI crops included). Two-stage arms add both stages.
+  `frame_cache_hit` is `1` when the frames came from `frame_cache_dir`; their
+  times were then measured when the frames were first prepared, possibly on
+  another machine.
+- `<run_name>.edge_records.jsonl`: one shared-contract `EdgeRecord` per request
+  (two for an escalated two-stage arm). A request whose budget is not 4, 8, 16,
+  or 32 has no record, because the contract allows only those budgets (#17); the
+  run prints how many it skipped.
+- `<run_name>.config.json`: the resolved config, without keys or tokens.
+
+`--resume` refuses a CSV written by an older runner with different columns; rerun
+without `--resume` or use a new `output_dir`.
+
 ## 5. Run VLM sweeps (RunPod, dedicated GPU, or Central C)
 
 ### Step A: Pre-compute and cache frames on CPU first (saves GPU time)

@@ -126,7 +126,12 @@ def join_windows(
                     "jpeg_bytes": _int(edge.get("jpeg_bytes")),
                     "request_bytes": _int(edge.get("json_bytes")),
                     "select_ms": _float(edge.get("select_ms")),
-                    "encode_ms": None,
+                    # Empty for CSVs from runners before #28.
+                    "decode_ms": _float(edge.get("decode_ms")),
+                    "encode_ms": _float(edge.get("encode_ms")),
+                    "frame_cache_hit": edge.get("frame_cache_hit") == "1"
+                    if edge.get("frame_cache_hit") in ("0", "1")
+                    else None,
                     "round_trip_ms": rtt,
                     "central_service_ms": sum(durations)
                     if durations and all(d is not None for d in durations)
@@ -226,7 +231,12 @@ def summarize_arm(
     if endpoint_mode == "direct_vllm":
         why["central_service_ms_p50"] = "direct_vllm mode bypasses C"
     _pcts([r["select_ms"] for r in rows], "select_ms", system, why)
-    why["encode_ms"] = "A/B's runner does not record encode time separately"
+    _pcts([r["decode_ms"] for r in rows], "decode_ms", system, why)
+    _pcts([r["encode_ms"] for r in rows], "encode_ms", system, why)
+    cached = [r for r in rows if r["frame_cache_hit"]]
+    if cached:
+        # Cached frames carry the times measured when they were first prepared.
+        system["frame_cache_hits"] = len(cached)
     why["end_to_end_ms"] = (
         "whole-clip closed-loop requests have no capture-time origin; the edge "
         "round trip (round_trip_ms) is the latency measured end to end on one clock"
@@ -447,8 +457,8 @@ def render_summary_md(summary: dict[str, Any], metadata: dict[str, Any]) -> str:
         "",
         "## System",
         "",
-        "| Arm | Attempted | Completed | Failed | Throughput (req/s) | RTT p50 / p95 / p99 (ms) | C service p50 (ms) | Request kB | GPU util % | Deadline met |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Arm | Attempted | Completed | Failed | Throughput (req/s) | RTT p50 / p95 / p99 (ms) | C service p50 (ms) | Edge select / decode / encode p50 (ms) | Request kB | GPU util % | Deadline met |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for name, arm in summary["arms"].items():
         s = arm["system"]
@@ -458,7 +468,9 @@ def render_summary_md(summary: dict[str, Any], metadata: dict[str, Any]) -> str:
             f"{s['failed'] + s['rejected'] + s['late'] + s['transport_error']} | "
             f"{_fmt(s['throughput_rps'])} | {_fmt(s['round_trip_ms_p50'])} / "
             f"{_fmt(s['round_trip_ms_p95'])} / {_fmt(s['round_trip_ms_p99'])} | "
-            f"{_fmt(s['central_service_ms_p50'])} | {_fmt(kb)} | "
+            f"{_fmt(s['central_service_ms_p50'])} | "
+            f"{_fmt(s['select_ms_p50'])} / {_fmt(s['decode_ms_p50'])} / "
+            f"{_fmt(s['encode_ms_p50'])} | {_fmt(kb)} | "
             f"{_fmt(s['gpu_util_pct_mean'])} | {_fmt(s['deadline_met'])} |"
         )
     any_quality = any(arm["quality"] for arm in summary["arms"].values())

@@ -19,15 +19,24 @@ import hashlib
 import json
 import os
 import re
-from collections import defaultdict
+import time
+import typing
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from gigacity_contracts import InferenceRequest, SelectedFrame, WindowMetadata
+from gigacity_contracts import (
+    EdgeRecord,
+    InferenceRequest,
+    SelectedFrame,
+    WindowMetadata,
+)
+from gigacity_contracts.inference import FrameBudget
 from gigacity_edge.adaptive import AdaptiveConfig, combine_stage_rows, should_escalate
 from gigacity_edge.client import now_ms
 from gigacity_edge.frames import (
@@ -65,7 +74,17 @@ CSV_FIELDS = (
     "answer",
     "answer_text",
     "stage2_escalated",
+    # Edge cost of preparing the frames: video decode, then resize + JPEG + base64
+    # (including ROI crops). A frame-cache hit reuses the times measured when the
+    # frames were first prepared, possibly on another machine; frame_cache_hit says
+    # which ("1" = from the cache).
+    "decode_ms",
+    "encode_ms",
+    "frame_cache_hit",
 )
+
+# Frame budgets the shared EdgeRecord contract accepts (see #17).
+CONTRACT_FRAME_BUDGETS = frozenset(typing.get_args(FrameBudget))
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
 
@@ -232,7 +251,19 @@ def _cache_key(
     return hashlib.sha256(blob.encode()).hexdigest()[:24]
 
 
-def prepare_encoded_frames(
+@dataclass(frozen=True)
+class PreparedFrames:
+    """Frames for one (video, selector, budget, query), with the edge cost."""
+
+    duration_ms: int
+    frames: list[SelectedFrame]
+    select_ms: int
+    decode_ms: int
+    encode_ms: int
+    from_cache: bool
+
+
+def prepare_frames(
     video_path: Path,
     selector: str,
     budget: int,
@@ -242,8 +273,13 @@ def prepare_encoded_frames(
     prep: PreprocessingConfig,
     cache_dir: Path | None = None,
     query: str | None = None,
-) -> tuple[int, list[SelectedFrame], int]:
-    """Select, decode, resize, and JPEG-encode frames, with optional disk caching."""
+) -> PreparedFrames:
+    """Select, decode, resize, and JPEG-encode frames, with optional disk caching.
+
+    ``decode_ms`` times reading the selected frames from the video; ``encode_ms``
+    times resize + JPEG + base64 for every frame sent, ROI crops included. A cache
+    entry written before these were recorded counts as a miss and is rewritten.
+    """
     eff_selector = _resolve_selector_name(selector, roi_zoom=roi_zoom)
     adapter = get_selector(eff_selector)
     effective_query = query if adapter.uses_query else None
@@ -265,11 +301,15 @@ def prepare_encoded_frames(
         )
         if cache_file.is_file():
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            return (
-                int(cached["duration_ms"]),
-                [SelectedFrame.model_validate(f) for f in cached["frames"]],
-                int(cached["select_ms"]),
-            )
+            if "decode_ms" in cached and "encode_ms" in cached:
+                return PreparedFrames(
+                    duration_ms=int(cached["duration_ms"]),
+                    frames=[SelectedFrame.model_validate(f) for f in cached["frames"]],
+                    select_ms=int(cached["select_ms"]),
+                    decode_ms=int(cached["decode_ms"]),
+                    encode_ms=int(cached["encode_ms"]),
+                    from_cache=True,
+                )
 
     duration_ms, _, total_frames = probe(video_path)
     effective_budget = min(total_frames, budget)
@@ -285,7 +325,11 @@ def prepare_encoded_frames(
     rois = selection.rois
     select_ms = selection.select_ms
 
+    started = time.perf_counter()
     images = read_frames_at(video_path, times)
+    decode_ms = _elapsed_ms(started)
+
+    started = time.perf_counter()
     encoded: list[SelectedFrame] = []
     for idx, (t, img) in enumerate(zip(times, images, strict=True)):
         encoded.append(_encode_selected(t, img, prep))
@@ -295,6 +339,7 @@ def prepare_encoded_frames(
             crop_t = t + 1
             if crop_t < next_t and crop_t < duration_ms:
                 encoded.append(_encode_selected(crop_t, crop_roi(img, rois[t]), prep))
+    encode_ms = _elapsed_ms(started)
 
     if cache_file is not None:
         cache_file.write_text(
@@ -302,12 +347,50 @@ def prepare_encoded_frames(
                 {
                     "duration_ms": duration_ms,
                     "select_ms": select_ms,
+                    "decode_ms": decode_ms,
+                    "encode_ms": encode_ms,
                     "frames": [f.model_dump() for f in encoded],
                 }
             ),
             encoding="utf-8",
         )
-    return duration_ms, encoded, select_ms
+    return PreparedFrames(
+        duration_ms=duration_ms,
+        frames=encoded,
+        select_ms=select_ms,
+        decode_ms=decode_ms,
+        encode_ms=encode_ms,
+        from_cache=False,
+    )
+
+
+def prepare_encoded_frames(
+    video_path: Path,
+    selector: str,
+    budget: int,
+    *,
+    roi_zoom: bool,
+    selector_params: dict[str, Any],
+    prep: PreprocessingConfig,
+    cache_dir: Path | None = None,
+    query: str | None = None,
+) -> tuple[int, list[SelectedFrame], int]:
+    """``prepare_frames`` as (duration_ms, frames, select_ms), for older callers."""
+    prepared = prepare_frames(
+        video_path,
+        selector,
+        budget,
+        roi_zoom=roi_zoom,
+        selector_params=selector_params,
+        prep=prep,
+        cache_dir=cache_dir,
+        query=query,
+    )
+    return prepared.duration_ms, prepared.frames, prepared.select_ms
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
 
 
 def _build_request(
@@ -350,12 +433,12 @@ def _infer_one(
     case: dict[str, Any],
     arm_name: str,
     selector_label: str,
-    select_ms: int,
+    prepared: PreparedFrames,
     endpoint: EndpointConfig,
     client: ServingClient,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], ServingAnswer]:
     answer = client.infer(request)
-    return {
+    row = {
         "case_id": case["case_id"],
         "video_id": case["video_id"],
         "arm": arm_name,
@@ -367,13 +450,39 @@ def _infer_one(
         "json_bytes": answer.request_bytes or 0,
         "prompt_tokens": _blank_if_none(answer.prompt_tokens),
         "round_trip_ms": answer.round_trip_ms,
-        "select_ms": select_ms,
+        "select_ms": prepared.select_ms,
         "status": _row_status(answer),
         "yes_probability": _blank_if_none(answer.yes_probability),
         "answer": answer.answer or "",
         "answer_text": answer.answer_text or "",
         "stage2_escalated": "0",
+        "decode_ms": prepared.decode_ms,
+        "encode_ms": prepared.encode_ms,
+        "frame_cache_hit": "1" if prepared.from_cache else "0",
     }
+    return row, answer
+
+
+def _edge_record(
+    request: InferenceRequest,
+    prepared: PreparedFrames,
+    budget: int,
+    answer: ServingAnswer,
+) -> EdgeRecord:
+    """The B -> D record for one request; raises ValueError if it breaks the contract."""
+    return EdgeRecord(
+        run_id=request.run_id,
+        window=request.window,
+        status="sent",
+        selector=request.selector,
+        frame_budget=budget,
+        selected_capture_ms=[frame.capture_ms for frame in request.frames],
+        total_bytes=request.total_bytes,
+        decode_ms=prepared.decode_ms,
+        select_ms=prepared.select_ms,
+        encode_ms=prepared.encode_ms,
+        round_trip_ms=answer.round_trip_ms,
+    )
 
 
 def _blank_if_none(value: Any) -> Any:
@@ -428,9 +537,7 @@ def run_experiment(
         raise ValueError("No videos selected for this shard/limit")
 
     # Pre-compute (and optionally disk-cache) frames for all (video, arm, budget, query) keys.
-    prepared: dict[
-        tuple[str, str, int, str | None], tuple[int, list[SelectedFrame], int]
-    ] = {}
+    prepared: dict[tuple[str, str, int, str | None], PreparedFrames] = {}
     for video_str, cases in videos:
         video_path = Path(video_str)
         for arm in config.arms:
@@ -448,7 +555,7 @@ def run_experiment(
                 for q in queries:
                     key = (video_str, arm.name, budget, q)
                     if key not in prepared:
-                        prepared[key] = prepare_encoded_frames(
+                        prepared[key] = prepare_frames(
                             video_path,
                             arm.selector,
                             budget,
@@ -468,11 +575,31 @@ def run_experiment(
     config.output_dir.mkdir(parents=True, exist_ok=True)
     suffix = f"-shard{shard_index}of{shard_count}" if shard_count > 1 else ""
     out_csv = config.output_dir / f"{config.run_name}{suffix}.csv"
+    out_records = config.output_dir / f"{config.run_name}{suffix}.edge_records.jsonl"
     client = _serving_client(config.endpoint, central_token)
 
     # Save resolved config metadata (never writing API keys).
     meta_path = config.output_dir / f"{config.run_name}{suffix}.config.json"
     meta_path.write_text(config.model_dump_json(indent=2) + "\n", encoding="utf-8")
+
+    def send(case, arm, budget, prep_frames):
+        """One request; returns its CSV row and its EdgeRecord (or a skip reason)."""
+        req = _build_request(
+            config.run_name,
+            case,
+            prep_frames.duration_ms,
+            prep_frames.frames,
+            arm.selector,
+        )
+        row, answer = _infer_one(
+            req, case, arm.name, arm.selector, prep_frames, config.endpoint, client
+        )
+        if budget not in CONTRACT_FRAME_BUDGETS:
+            return row, f"frame budget {budget} is not in the EdgeRecord contract"
+        try:
+            return row, _edge_record(req, prep_frames, budget, answer)
+        except ValidationError as error:
+            return row, f"EdgeRecord invalid: {error.errors()[0]['msg']}"
 
     def execute_case(task):
         video_str, case, arm = task
@@ -480,15 +607,10 @@ def run_experiment(
         q_key = case["question"] if get_selector(eff_selector).uses_query else None
         if arm.adaptive is None:
             budget = int(arm.budget or 16)
-            duration_ms, frames, select_ms = prepared[
-                (video_str, arm.name, budget, q_key)
-            ]
-            req = _build_request(
-                config.run_name, case, duration_ms, frames, arm.selector
+            row, record = send(
+                case, arm, budget, prepared[(video_str, arm.name, budget, q_key)]
             )
-            return _infer_one(
-                req, case, arm.name, arm.selector, select_ms, config.endpoint, client
-            )
+            return row, [record]
 
         spec = arm.adaptive
         acfg = AdaptiveConfig(
@@ -498,29 +620,27 @@ def run_experiment(
             high_threshold=spec.high_threshold,
             escalate_on_missing_prob=spec.escalate_on_missing_prob,
         )
-        dur1, frames1, sel1 = prepared[
-            (video_str, arm.name, spec.initial_budget, q_key)
-        ]
-        req1 = _build_request(config.run_name, case, dur1, frames1, arm.selector)
-        r1 = _infer_one(
-            req1, case, arm.name, arm.selector, sel1, config.endpoint, client
-        )
+        stage1 = prepared[(video_str, arm.name, spec.initial_budget, q_key)]
+        r1, record1 = send(case, arm, spec.initial_budget, stage1)
         raw_p = r1.get("yes_probability")
         prob = float(raw_p) if raw_p not in (None, "") else None
         r2 = None
-        sel2 = 0
+        stages = [stage1]
+        records = [record1]
         if should_escalate(prob, acfg):
-            dur2, frames2, sel2 = prepared[
-                (video_str, arm.name, spec.escalated_budget, q_key)
-            ]
-            req2 = _build_request(config.run_name, case, dur2, frames2, arm.selector)
-            r2 = _infer_one(
-                req2, case, arm.name, arm.selector, sel2, config.endpoint, client
-            )
+            stage2 = prepared[(video_str, arm.name, spec.escalated_budget, q_key)]
+            r2, record2 = send(case, arm, spec.escalated_budget, stage2)
+            stages.append(stage2)
+            records.append(record2)
         combined = combine_stage_rows(r1, r2, arm=arm.name)
         combined["selector"] = arm.selector
-        combined["select_ms"] = sel1 + sel2
-        return combined
+        combined["select_ms"] = sum(stage.select_ms for stage in stages)
+        combined["decode_ms"] = sum(stage.decode_ms for stage in stages)
+        combined["encode_ms"] = sum(stage.encode_ms for stage in stages)
+        combined["frame_cache_hit"] = (
+            "1" if all(stage.from_cache for stage in stages) else "0"
+        )
+        return combined, records
 
     tasks = [
         (video_str, case, arm)
@@ -533,7 +653,14 @@ def run_experiment(
     appending = False
     if resume and out_csv.is_file():
         with out_csv.open(newline="", encoding="utf-8") as existing:
-            for prev in csv.DictReader(existing):
+            reader = csv.DictReader(existing)
+            if tuple(reader.fieldnames or ()) != CSV_FIELDS:
+                raise ValueError(
+                    f"{out_csv} has different columns from this runner "
+                    "(it was written by an older version); rerun without --resume "
+                    "or write to a new output_dir"
+                )
+            for prev in reader:
                 if prev.get("status") == "completed":
                     completed_keys.add((prev["arm"], prev["case_id"]))
         before = len(tasks)
@@ -548,17 +675,25 @@ def run_experiment(
             return out_csv
 
     mode = "a" if appending else ("w" if overwrite else "x")
+    skipped: Counter[str] = Counter()
     with (
         out_csv.open(mode, newline="", encoding="utf-8") as handle,
+        out_records.open(mode, encoding="utf-8") as records_handle,
         ThreadPoolExecutor(max_workers=config.endpoint.concurrency) as pool,
     ):
         writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
         if not appending:
             writer.writeheader()
             handle.flush()
-        for idx, row in enumerate(pool.map(execute_case, tasks), start=1):
+        for idx, (row, records) in enumerate(pool.map(execute_case, tasks), start=1):
             writer.writerow(row)
             handle.flush()
+            for record in records:
+                if isinstance(record, EdgeRecord):
+                    records_handle.write(record.model_dump_json() + "\n")
+                else:
+                    skipped[record] += 1
+            records_handle.flush()
             if idx % 20 == 0 or idx == len(tasks):
                 print(
                     f"[{idx}/{len(tasks)}] {row['case_id']} {row['arm']} "
@@ -566,6 +701,8 @@ def run_experiment(
                     f"p={row.get('yes_probability')}",
                     flush=True,
                 )
+    for reason, count in sorted(skipped.items()):
+        print(f"EdgeRecords skipped ({count}): {reason}", flush=True)
     return out_csv
 
 
