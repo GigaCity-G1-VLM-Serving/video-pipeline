@@ -113,8 +113,10 @@ prints. With the `plot` extra installed it also draws charts.
 uv run python -m gigacity_evaluation run --config configs/experiments/smoke_runpod.yaml --dry-run
 ```
 
-The dry run reads the TAD dataset files (`data/tad/dev_questions.json` and
-`dev_labels.json`), so run it only where they exist. Without `--dry-run`, this
+In RunPod mode the dry run checks only that `data/tad/dev_labels.json` exists
+locally (labels stay on the orchestrator machine; the edge pod reads the questions
+from its network volume), so run it only where that file exists. Without
+`--dry-run`, this
 starts paid pods. Show the result Aditya recorded on #27 instead. On December 18 the
 two-pod run (Qwen3-VL-30B-A3B FP8 at 32 frames on an L40S central pod, a `cpu5c`
 edge pod, 2 TAD clips):
