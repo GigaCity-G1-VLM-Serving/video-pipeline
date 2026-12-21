@@ -71,8 +71,10 @@ creates nothing.
    ```
 
    `smoke_runpod.yaml` is a short check on 2 clips. `baseline_runpod.yaml` is the
-   full held-out run. The `--dry-run` reads the dataset files, so it needs them
-   locally too.
+   full held-out run. In RunPod mode the `--dry-run` checks only that the labels
+   file (`labels_path`, for example `data/tad/dev_labels.json`) exists locally;
+   labels stay on your machine. The questions file is read on the edge pod, from
+   the network volume.
 
 The orchestrator deletes both pods at the end, also after a failure. If a run is
 interrupted, `uv run python -m gigacity_evaluation cleanup results/.../resources.json`
